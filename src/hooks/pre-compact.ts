@@ -5,7 +5,7 @@
  * cleared — this output is advisory) so the later Stop hook asks for
  * verification instead of a second reconciliation.
  */
-import { attributionNote, emitContext, intentContext, markIntentsHandedOff, projectName, readIntents, readStdin } from './common.js';
+import { attributionNote, emitContext, intentContext, markIntentsHandedOff, outcomeContext, projectName, readIntents, readState, readStdin } from './common.js';
 
 const input = readStdin();
 const name = projectName(input);
@@ -18,6 +18,7 @@ emitContext(
     `unrecorded decisions, issues, or completed work to Reqall via the reqall:persist ` +
     `skill using project_name="${name}". Skip if everything is already recorded. ` +
     attributionNote(input) +
+    outcomeContext(readState(intentKey)) +
     intentContext(intents),
 );
 

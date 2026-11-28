@@ -113,10 +113,21 @@ work to the machine project. Do not migrate or rename existing records.
    field (implements, tests, blocks, parent, related); use
    `reqall:upsert_link` only when it does not. A `work` record
    `implements` the spec/arch it progresses toward, when one exists.
-6. Check the record result and every inline link result: `created` /
-   `existing` succeed; `error` means the record saved but the edge did not
-   — repair it with `reqall:upsert_link`, never by recreating the record.
-7. Output a one-line summary of what was documented, naming any link that
-   could not be repaired.
+6. Check the record result first. If the call failed with code
+   `duplicate_candidate`, nothing was saved and no links were applied: the
+   error lists look-alike records. If one is the same work item, resend with
+   its `id` and a body that keeps what it already says and adds what is new
+   (call `reqall:get_record` first when the excerpt is not enough). If your
+   item is a different one, resend the same call with `allow_duplicate: true`.
+   `action: "deduplicated"` means the identical record already exists; treat
+   it as saved.
+7. Check every inline link result: `created` / `existing` succeed; `error`
+   means the record saved but the edge did not — repair it with
+   `reqall:upsert_link`, never by recreating the record.
+8. End with one line in this form, so the session that launched you can
+   update the record instead of writing it again:
+   `Documented: #<id> <kind> "<title>" (created|updated)`, followed by any
+   link that could not be repaired. Use `Nothing to document.` when you
+   skipped.
 
 Never store secrets, credentials, huge logs, or full source files.

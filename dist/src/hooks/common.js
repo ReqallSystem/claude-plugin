@@ -164,6 +164,15 @@ export function intervalEnv(name, defaultMin) {
     const n = Number(raw);
     return Number.isFinite(n) ? n : defaultMin;
 }
+/** Tells the persist step what is already on record for this session. */
+export function outcomeContext(st) {
+    const outcomes = st.outcomes ?? [];
+    if (outcomes.length === 0)
+        return '';
+    const list = outcomes.map((o) => `#${o.id} ${o.kind} "${o.title.replace(/"/g, "'")}"`).join('; ');
+    return (` Records this session already wrote: ${list}. If one of them covers the work, update it by ` +
+        `id (upsert_record with id) or leave it as it is; do NOT create a second record for the same work.`);
+}
 export function readState(key) {
     try {
         const parsed = JSON.parse(readFileSync(stateFile('state', key), 'utf-8'));

@@ -94,7 +94,20 @@ export interface SessionState {
     reblocked?: boolean;
     /** Last successful outcome upsert_record observed. */
     persisted_at?: number;
+    /**
+     * Outcome (non-intent) records this session wrote, by any writer: the main
+     * agent or the reqall-documenter. The persist step updates these by id
+     * instead of writing the same work a second time (GH reqall_net#128).
+     */
+    outcomes?: OutcomeEntry[];
 }
+export interface OutcomeEntry {
+    id: number;
+    kind: string;
+    title: string;
+}
+/** Tells the persist step what is already on record for this session. */
+export declare function outcomeContext(st: SessionState): string;
 export declare function readState(key: string): SessionState;
 export declare function updateState(key: string, mutate: (st: SessionState) => void): SessionState;
 /** Remove every state, marker, throttle, and intent file belonging to a session. */

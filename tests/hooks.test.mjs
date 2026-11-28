@@ -1236,3 +1236,55 @@ test('API-key mode: attributed events hide only this session\'s label; null, oth
     server.close();
   }
 });
+
+function trackWork(session, id, title, env) {
+  runHook(
+    'reqall-track',
+    {
+      hook_event_name: 'PostToolUse',
+      session_id: session,
+      tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+      tool_input: { project_id: 1, kind: 'work', title },
+      tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id, kind: 'work', title } } }) }],
+    },
+    env,
+  );
+}
+
+test('stop stays quiet when the work was already written after the last activity', async () => {
+  const env = { CLAUDE_PLUGIN_DATA: dataDir(), REQALL_DOC_INTERVAL_MIN: '0', REQALL_PERSIST_INTERVAL_MIN: '0', REQALL_IDLE_PERSIST_INTERVAL_MIN: '0' };
+  runHook('post-tool', { session_id: 'w1', tool_name: 'Write', tool_input: { file_path: '/a.ts' } }, env);
+  await new Promise((r) => setTimeout(r, 20));
+  trackWork('w1', 901, 'WORK: documenter wrote this', env);
+  assert.equal(runHook('stop', { session_id: 'w1', stop_hook_active: false }, env), null, 'the documenter already persisted it');
+});
+
+test('stop names the records already written when later activity needs persisting', async () => {
+  const env = { CLAUDE_PLUGIN_DATA: dataDir(), REQALL_DOC_INTERVAL_MIN: '0', REQALL_PERSIST_INTERVAL_MIN: '0', REQALL_IDLE_PERSIST_INTERVAL_MIN: '0' };
+  trackWork('w2', 902, 'WORK: first "pass"', env);
+  await new Promise((r) => setTimeout(r, 20));
+  runHook('post-tool', { session_id: 'w2', tool_name: 'Write', tool_input: { file_path: '/b.ts' } }, env);
+  const stop = runHook('stop', { session_id: 'w2', stop_hook_active: false }, env);
+  assert.equal(stop.decision, 'block');
+  assert.match(stop.reason, /Records this session already wrote: #902 work "WORK: first 'pass'"/);
+  assert.match(stop.reason, /update it by id/);
+});
+
+test('a refused look-alike is not counted as a write', () => {
+  const env = { CLAUDE_PLUGIN_DATA: dataDir(), REQALL_DOC_INTERVAL_MIN: '0', REQALL_PERSIST_INTERVAL_MIN: '0', REQALL_IDLE_PERSIST_INTERVAL_MIN: '0' };
+  runHook('post-tool', { session_id: 'w3', tool_name: 'Write', tool_input: { file_path: '/c.ts' } }, env);
+  runHook(
+    'reqall-track',
+    {
+      hook_event_name: 'PostToolUse',
+      session_id: 'w3',
+      tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+      tool_input: { project_id: 1, kind: 'work', title: 'WORK: look-alike' },
+      tool_response: [{ type: 'text', text: JSON.stringify({ ok: false, error: { code: 'duplicate_candidate', message: 'Not saved', candidates: [{ id: 77, title: 'WORK: other' }] } }) }],
+    },
+    env,
+  );
+  const stop = runHook('stop', { session_id: 'w3', stop_hook_active: false }, env);
+  assert.equal(stop.decision, 'block', 'nothing was saved, so persisting is still owed');
+  assert.doesNotMatch(stop.reason, /Records this session already wrote/);
+});

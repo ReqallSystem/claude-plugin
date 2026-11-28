@@ -110,6 +110,27 @@ has no relative identity. Preserve every relative segment, including `src`/`work
 Account-wide preferences may deliberately route to `.user`, and machine-specific
 work to the machine project. Do not migrate or rename existing records.
 
+## Duplicate check
+
+Creating a record (`upsert_record` without `id`) never overwrites another one.
+The server compares the new record with those of the same project and kind:
+
+- **Same title and body as an existing record**: that record is returned with
+  `action: "deduplicated"`. Nothing was written; treat it as already saved.
+- **A look-alike exists** (same title, or similar content): the call fails
+  with code `duplicate_candidate`. **Nothing was saved and no links were
+  applied.** The error lists the candidates (`id`, `title`, `status`,
+  `similarity`, `written_by_this_session`, `excerpt`). Decide, then resend:
+  - It is the same item (for example a record this session's documenter just
+    wrote): resend with that `id` to update it. Write the body so it keeps
+    what the existing record says and adds what is new; call `get_record`
+    first when the excerpt is not enough.
+  - It is a different item that only shares the topic: resend the same call
+    with `allow_duplicate: true`.
+  Never stop at the error, and never use `allow_duplicate` just to get past it.
+
+Omit `allow_duplicate` when the tool schema does not list it (older server).
+
 ## Steps
 
 1. **Identify the project** — Use the Project identity policy above, preserving

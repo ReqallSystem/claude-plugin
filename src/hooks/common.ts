@@ -234,6 +234,29 @@ export interface SessionState {
   reblocked?: boolean;
   /** Last successful outcome upsert_record observed. */
   persisted_at?: number;
+  /**
+   * Outcome (non-intent) records this session wrote, by any writer: the main
+   * agent or the reqall-documenter. The persist step updates these by id
+   * instead of writing the same work a second time (GH reqall_net#128).
+   */
+  outcomes?: OutcomeEntry[];
+}
+
+export interface OutcomeEntry {
+  id: number;
+  kind: string;
+  title: string;
+}
+
+/** Tells the persist step what is already on record for this session. */
+export function outcomeContext(st: SessionState): string {
+  const outcomes = st.outcomes ?? [];
+  if (outcomes.length === 0) return '';
+  const list = outcomes.map((o) => `#${o.id} ${o.kind} "${o.title.replace(/"/g, "'")}"`).join('; ');
+  return (
+    ` Records this session already wrote: ${list}. If one of them covers the work, update it by ` +
+    `id (upsert_record with id) or leave it as it is; do NOT create a second record for the same work.`
+  );
 }
 
 export function readState(key: string): SessionState {

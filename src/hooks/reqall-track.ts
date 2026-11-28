@@ -8,7 +8,10 @@
  *   `consulted` intent (the intend skill reads the record it selects, so
  *   intent survives compaction even when nothing needed updating).
  * - every upsert_record id → written_ids, so subscription polls can drop
- *   this session's own writes; an outcome (non-intent) record whose inline
+ *   this session's own writes; an outcome (non-intent) record is also kept
+ *   with its kind and title in `outcomes`, so the Stop and PreCompact hooks
+ *   can tell the persist step what is already written (the documenter and
+ *   the main agent otherwise write the same work twice); one whose inline
  *   links implement/block a tracked intent marks that intent reconciled,
  *   which is what lets the Stop hook's verification pass clear it.
  * - upsert_link that implements/blocks a tracked intent (the persist skill's
@@ -171,6 +174,10 @@ if (match) {
         if (id !== undefined) st.written_ids = [...new Set([...(st.written_ids ?? []), id])].slice(-200);
         if (!isIntentKind(kind)) {
           st.persisted_at = Date.now();
+          if (id !== undefined && typeof kind === 'string') {
+            const rest = (st.outcomes ?? []).filter((o) => o.id !== id);
+            st.outcomes = [...rest, { id, kind, title: String(title).slice(0, 160) }].slice(-20);
+          }
           if (covered.length > 0) st.reconciled = [...new Set([...(st.reconciled ?? []), ...covered])];
         }
       });
