@@ -9,10 +9,11 @@
  * idle blocks) so chat-only decisions are still captured. Nothing is cleared
  * here — a block is a request, not proof that persist ran.
  *
- * One exception: when an outcome record was written after the last recorded
- * activity (typically by the reqall-documenter) and no written intent is
- * waiting, the work is already on record. Blocking then only makes the main
- * agent write it a second time, so the hook stays quiet.
+ * The block names the outcome records this session already wrote (by the
+ * main agent or the reqall-documenter), so persist updates them by id rather
+ * than writing the same work twice. It does not skip the block on their
+ * account: a record saved late says nothing about edits made after the
+ * documenter was launched.
  *
  * Verification pass (stop_hook_active true, after our own block): the
  * activity marker clears; written intents that reqall-track saw covered by
@@ -33,8 +34,6 @@ if (!input.stop_hook_active) {
     const name = projectName(input);
     const intents = readIntents(intentKey);
     const state = readState(sessionId);
-    const activityAt = readMarker(activityKey);
-    const alreadyPersisted = activityAt > 0 && (state.persisted_at ?? 0) >= activityAt && !intents.some(isWritten);
     const reason = `[reqall] Before completing this turn, invoke the reqall:persist skill to ` +
         `classify and persist the work done in this session. Use project_name="${name}" ` +
         `when calling reqall:upsert_project. Create a record for each distinct work item ` +
@@ -46,10 +45,7 @@ if (!input.stop_hook_active) {
         intentContext(intents);
     // Intent written this session is persistable work even without file edits;
     // merely consulting existing specs is not.
-    if (alreadyPersisted) {
-        clearMarker(activityKey);
-    }
-    else if (activityAt > 0 || intents.some(isWritten)) {
+    if (readMarker(activityKey) > 0 || intents.some(isWritten)) {
         const interval = intervalEnv('REQALL_PERSIST_INTERVAL_MIN', 30);
         if (throttle(persistKey, interval)) {
             updateState(sessionId, (st) => {

@@ -1251,12 +1251,13 @@ function trackWork(session, id, title, env) {
   );
 }
 
-test('stop stays quiet when the work was already written after the last activity', async () => {
+test('stop still blocks after a documenter write, and names that record', () => {
   const env = { CLAUDE_PLUGIN_DATA: dataDir(), REQALL_DOC_INTERVAL_MIN: '0', REQALL_PERSIST_INTERVAL_MIN: '0', REQALL_IDLE_PERSIST_INTERVAL_MIN: '0' };
   runHook('post-tool', { session_id: 'w1', tool_name: 'Write', tool_input: { file_path: '/a.ts' } }, env);
-  await new Promise((r) => setTimeout(r, 20));
   trackWork('w1', 901, 'WORK: documenter wrote this', env);
-  assert.equal(runHook('stop', { session_id: 'w1', stop_hook_active: false }, env), null, 'the documenter already persisted it');
+  const stop = runHook('stop', { session_id: 'w1', stop_hook_active: false }, env);
+  assert.equal(stop.decision, 'block', 'a late save does not prove later edits are covered');
+  assert.match(stop.reason, /Records this session already wrote: #901 work/);
 });
 
 test('stop names the records already written when later activity needs persisting', async () => {
