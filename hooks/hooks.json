@@ -95,6 +95,18 @@
         ]
       }
     ],
+    "SubagentStart": [
+      {
+        "matcher": "reqall-documenter",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/hooks/subagent-start.js\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [

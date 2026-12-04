@@ -128,6 +128,16 @@ export function throttle(key, intervalMin) {
         return true; // never let bookkeeping failures suppress the hook
     }
 }
+/** Record an action as just taken, so the next throttle() call for the key waits a full interval. */
+export function touchThrottle(key) {
+    try {
+        mkdirSync(stateDir(), { recursive: true });
+        writeFileSync(stateFile('throttle', key), String(Date.now()));
+    }
+    catch {
+        // best-effort bookkeeping
+    }
+}
 /** Record that the session performed persistable work. */
 export function touchMarker(key) {
     try {
@@ -163,6 +173,17 @@ export function intervalEnv(name, defaultMin) {
         return defaultMin;
     const n = Number(raw);
     return Number.isFinite(n) ? n : defaultMin;
+}
+/** A documenter still running after this long is treated as lost. */
+export const DOCUMENTER_GRACE_MS = 10 * 60_000;
+/** Whether a hook payload's agent type names the plugin's documenter (`reqall:reqall-documenter` or bare). */
+export function isDocumenter(agentType) {
+    return typeof agentType === 'string' && /(^|:)reqall-documenter$/.test(agentType);
+}
+/** Raise covered_until; never lowers it. */
+export function coverUntil(st, t) {
+    if (t > (st.covered_until ?? 0))
+        st.covered_until = t;
 }
 /** Tells the persist step what is already on record for this session. */
 export function outcomeContext(st) {

@@ -13,7 +13,9 @@
  *   can tell the persist step what is already written (the documenter and
  *   the main agent otherwise write the same work twice); one whose inline
  *   links implement/block a tracked intent marks that intent reconciled,
- *   which is what lets the Stop hook's verification pass clear it.
+ *   which is what lets the Stop hook's verification pass clear it. An outcome
+ *   write also advances `covered_until` (see SessionState), which is what
+ *   lets the Stop hook end a turn without blocking.
  * - upsert_link that implements/blocks a tracked intent (the persist skill's
  *   repair for a failed inline link) reconciles it the same way.
  * - upsert_project → project_id / project_name for later polls.
@@ -32,6 +34,8 @@
 import {
   appendIntent,
   consumedOwnIds,
+  coverUntil,
+  isDocumenter,
   isIntentKind,
   parseProjectId,
   readIntents,
@@ -174,6 +178,16 @@ if (match) {
         if (id !== undefined) st.written_ids = [...new Set([...(st.written_ids ?? []), id])].slice(-200);
         if (!isIntentKind(kind)) {
           st.persisted_at = Date.now();
+          // What this write proves is persisted depends on who wrote it. The
+          // main agent writes knowing everything up to now. A documenter
+          // knows only what it was told at launch, so later edits stay owed.
+          // Any other subagent, or a documenter whose launch was not seen,
+          // proves nothing about the session's activity.
+          if (!input.agent_id) coverUntil(st, st.persisted_at);
+          else if (isDocumenter(input.agent_type)) {
+            const run = st.documenters?.[input.agent_id];
+            if (run) coverUntil(st, run.at);
+          }
           if (id !== undefined && typeof kind === 'string') {
             const rest = (st.outcomes ?? []).filter((o) => o.id !== id);
             st.outcomes = [...rest, { id, kind, title: String(title).slice(0, 160) }].slice(-20);

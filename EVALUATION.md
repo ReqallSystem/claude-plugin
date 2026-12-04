@@ -85,6 +85,11 @@ have silently skipped chat-only sessions that produce decisions, specs, or
 plans without tool use (credit: PR #6 review); the idle tier keeps those
 captured at a gentler cadence.
 
+*Revised in 2026.12.1:* the hook now blocks only on evidence that work is
+unsaved. Activity that an outcome record already covers ends the turn
+quietly, and the idle tier is off by default (`REQALL_IDLE_PERSIST_INTERVAL_MIN`
+defaults to `0`); set it to restore idle blocks for chat-only sessions.
+
 ### 5. SubagentStop output is inert — rewritten as an activity marker
 Original finding: the hook fires unthrottled for every subagent, including
 `reqall-documenter` itself. Verifying against the hooks reference surfaced a

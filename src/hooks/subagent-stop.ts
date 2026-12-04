@@ -3,10 +3,27 @@
  * SubagentStop: record session activity so the Stop hook uses the active
  * persist cadence — subagent output (plans, findings) is persistable work.
  *
+ * The reqall-documenter is the exception: it is the persist step, not work.
+ * Its end is marked on its run entry, and a closing "Nothing to document."
+ * counts as coverage of everything before its launch, the same as a write.
+ *
  * Side-effect only: per current hook docs, SubagentStop JSON output cannot
  * inject context into the parent conversation, so this hook prints nothing.
  */
-import { readStdin, touchMarker } from './common.js';
+import { coverUntil, isDocumenter, readStdin, sessionKey, touchMarker, updateState } from './common.js';
 
 const input = readStdin();
-touchMarker(`activity-${input.session_id ?? 'global'}`);
+if (isDocumenter(input.agent_type)) {
+  const id = input.agent_id;
+  const last = typeof input.last_assistant_message === 'string' ? input.last_assistant_message : '';
+  if (id) {
+    updateState(sessionKey(input), (st) => {
+      const run = st.documenters?.[id];
+      if (!run) return;
+      run.done = true;
+      if (/Nothing to document\./.test(last)) coverUntil(st, run.at);
+    });
+  }
+} else {
+  touchMarker(`activity-${sessionKey(input)}`);
+}

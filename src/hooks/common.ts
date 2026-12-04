@@ -170,6 +170,16 @@ export function throttle(key: string, intervalMin: number): boolean {
   }
 }
 
+/** Record an action as just taken, so the next throttle() call for the key waits a full interval. */
+export function touchThrottle(key: string): void {
+  try {
+    mkdirSync(stateDir(), { recursive: true });
+    writeFileSync(stateFile('throttle', key), String(Date.now()));
+  } catch {
+    // best-effort bookkeeping
+  }
+}
+
 /** Record that the session performed persistable work. */
 export function touchMarker(key: string): void {
   try {
@@ -235,11 +245,40 @@ export interface SessionState {
   /** Last successful outcome upsert_record observed. */
   persisted_at?: number;
   /**
+   * Activity up to this time is on record, or was judged not worth one. A
+   * main-agent outcome write covers everything before it; a documenter's
+   * write (or its "Nothing to document.") covers only what preceded its
+   * launch, because it works from a summary taken then.
+   */
+  covered_until?: number;
+  /** reqall-documenter runs seen this session, by agent id. */
+  documenters?: Record<string, DocumenterRun>;
+  /**
    * Outcome (non-intent) records this session wrote, by any writer: the main
    * agent or the reqall-documenter. The persist step updates these by id
    * instead of writing the same work a second time (GH reqall_net#128).
    */
   outcomes?: OutcomeEntry[];
+}
+
+export interface DocumenterRun {
+  /** Launch time (SubagentStart). */
+  at: number;
+  /** SubagentStop was seen. */
+  done?: boolean;
+}
+
+/** A documenter still running after this long is treated as lost. */
+export const DOCUMENTER_GRACE_MS = 10 * 60_000;
+
+/** Whether a hook payload's agent type names the plugin's documenter (`reqall:reqall-documenter` or bare). */
+export function isDocumenter(agentType: unknown): boolean {
+  return typeof agentType === 'string' && /(^|:)reqall-documenter$/.test(agentType);
+}
+
+/** Raise covered_until; never lowers it. */
+export function coverUntil(st: SessionState, t: number): void {
+  if (t > (st.covered_until ?? 0)) st.covered_until = t;
 }
 
 export interface OutcomeEntry {
