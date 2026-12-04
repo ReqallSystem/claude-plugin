@@ -6,7 +6,7 @@
  * "no action". See https://code.claude.com/docs/en/hooks
  */
 import { resolveProjectBinding, machineProjectName as policyMachineProjectName, extractProjectHint as policyProjectHint } from './project-policy.js';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, } from 'node:fs';
 import { join } from 'node:path';
 export function readStdin() {
     try {
@@ -128,6 +128,16 @@ export function throttle(key, intervalMin) {
         return true; // never let bookkeeping failures suppress the hook
     }
 }
+/** Record an action as just taken, so the next throttle() call for the key waits a full interval. */
+export function touchThrottle(key) {
+    try {
+        mkdirSync(stateDir(), { recursive: true });
+        writeFileSync(stateFile('throttle', key), String(Date.now()));
+    }
+    catch {
+        // best-effort bookkeeping
+    }
+}
 /** Record that the session performed persistable work. */
 export function touchMarker(key) {
     try {
@@ -164,6 +174,17 @@ export function intervalEnv(name, defaultMin) {
     const n = Number(raw);
     return Number.isFinite(n) ? n : defaultMin;
 }
+/** A documenter still running after this long is treated as lost. */
+export const DOCUMENTER_GRACE_MS = 10 * 60_000;
+/** Whether a hook payload's agent type names the plugin's documenter (`reqall:reqall-documenter` or bare). */
+export function isDocumenter(agentType) {
+    return typeof agentType === 'string' && /(^|:)reqall-documenter$/.test(agentType);
+}
+/** Raise covered_until; never lowers it. */
+export function coverUntil(st, t) {
+    if (t > (st.covered_until ?? 0))
+        st.covered_until = t;
+}
 /** Tells the persist step what is already on record for this session. */
 export function outcomeContext(st) {
     const outcomes = st.outcomes ?? [];
@@ -182,17 +203,104 @@ export function readState(key) {
         return {};
     }
 }
-export function updateState(key, mutate) {
-    const st = readState(key);
+const LOCK_WAIT_MS = 2_000;
+const LOCK_STALE_MS = 5_000;
+/**
+ * Hold a per-session lock file for the duration of fn. Several hooks run
+ * async and each is its own process, so an unlocked read-modify-write of the
+ * state file lets one hook overwrite another's update. Best-effort: a lock
+ * left by a dead process is broken after LOCK_STALE_MS, and after
+ * LOCK_WAIT_MS fn runs anyway rather than dropping the update.
+ */
+function withStateLock(key, fn) {
+    const lock = stateFile('lock', key);
+    const token = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
+    const sleeper = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    let held = false;
     try {
-        mutate(st);
         mkdirSync(stateDir(), { recursive: true });
-        writeFileSync(stateFile('state', key), JSON.stringify(st));
+        while (!held && Date.now() < deadline) {
+            try {
+                writeFileSync(lock, token, { flag: 'wx' });
+                held = true;
+            }
+            catch {
+                reclaimStaleLock(lock, key);
+                Atomics.wait(sleeper, 0, 0, 5);
+            }
+        }
     }
     catch {
-        // best-effort bookkeeping
+        // no state directory: fn's own writes will fail and be ignored
     }
-    return st;
+    try {
+        return fn();
+    }
+    finally {
+        // Release only a lock that is still ours: one held past LOCK_STALE_MS
+        // may have been reclaimed and taken by another hook.
+        if (held) {
+            try {
+                if (readFileSync(lock, 'utf-8') === token)
+                    rmSync(lock, { force: true });
+            }
+            catch {
+                // already gone
+            }
+        }
+    }
+}
+/**
+ * Remove a lock whose owner died. Only the holder of the reclaim file may
+ * remove a lock, and a live owner never removes one it does not own, so
+ * while the reclaim file is held a stale lock cannot be swapped for a fresh
+ * one behind the reclaimer's back. A reclaim file left by a reclaimer that
+ * itself died is dropped once it is stale too.
+ */
+function reclaimStaleLock(lock, key) {
+    const stale = (file) => Date.now() - statSync(file).mtimeMs > LOCK_STALE_MS;
+    const reclaim = stateFile('reclaim', key);
+    try {
+        if (!stale(lock))
+            return;
+        try {
+            writeFileSync(reclaim, '', { flag: 'wx' });
+        }
+        catch {
+            if (stale(reclaim))
+                rmSync(reclaim, { force: true });
+            return;
+        }
+        try {
+            if (stale(lock))
+                rmSync(lock, { force: true });
+        }
+        finally {
+            rmSync(reclaim, { force: true });
+        }
+    }
+    catch {
+        // released or reclaimed by someone else meanwhile: retry
+    }
+}
+export function updateState(key, mutate) {
+    return withStateLock(key, () => {
+        const st = readState(key);
+        try {
+            mutate(st);
+            mkdirSync(stateDir(), { recursive: true });
+            // Write then rename, so a concurrent reader never sees a partial file.
+            const file = stateFile('state', key);
+            const tmp = `${file}.${process.pid}.tmp`;
+            writeFileSync(tmp, JSON.stringify(st));
+            renameSync(tmp, file);
+        }
+        catch {
+            // best-effort bookkeeping
+        }
+        return st;
+    });
 }
 /** Remove every state, marker, throttle, and intent file belonging to a session. */
 export function cleanupSession(key) {

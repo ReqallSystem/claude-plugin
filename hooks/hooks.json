@@ -33,6 +33,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "mcp__plugin_reqall_reqall__upsert_record|mcp__Reqall__upsert_record",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/hooks/reqall-track.js\"",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
@@ -77,8 +87,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/hooks/reqall-track.js\"",
-            "timeout": 15,
-            "async": true
+            "timeout": 15
           }
         ]
       }
@@ -91,6 +100,18 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/hooks/stop.js\"",
             "timeout": 15,
             "statusMessage": "Checking Reqall persistence"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "reqall-documenter",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/hooks/subagent-start.js\"",
+            "timeout": 15
           }
         ]
       }

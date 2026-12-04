@@ -13,15 +13,23 @@
  *   can tell the persist step what is already written (the documenter and
  *   the main agent otherwise write the same work twice); one whose inline
  *   links implement/block a tracked intent marks that intent reconciled,
- *   which is what lets the Stop hook's verification pass clear it.
+ *   which is what lets the Stop hook's verification pass clear it. An outcome
+ *   write also advances `covered_until` (see SessionState), which is what
+ *   lets the Stop hook end a turn without blocking.
  * - upsert_link that implements/blocks a tracked intent (the persist skill's
  *   repair for a failed inline link) reconciles it the same way.
  * - upsert_project → project_id / project_name for later polls.
  * - subscribe_project → subscribed_project_id, so UserPromptSubmit knows the
  *   model already subscribed and can ask it to poll, or to rebind after the
  *   session's project changes. The name the subscription was bound under is
- *   filled by whichever of the two trackers lands second (this hook runs
- *   async, so upsert_project's may finish after subscribe_project's).
+ *   filled by whichever of the two trackers lands second (parallel tool
+ *   calls run their hooks side by side, so upsert_project's may finish
+ *   after subscribe_project's).
+ *
+ * Also registered on PreToolUse for upsert_record, where it only notes the
+ * submission time that a main-agent outcome write is later credited with.
+ * Both registrations are synchronous so that time is on file before the
+ * write, and the write's result before the session's next tool call.
  * - poll_subscriptions by the model → own-write ids whose actor=self events
  *   were delivered are retired, so a later same-account edit still shows.
  *
@@ -32,6 +40,8 @@
 import {
   appendIntent,
   consumedOwnIds,
+  coverUntil,
+  isDocumenter,
   isIntentKind,
   parseProjectId,
   readIntents,
@@ -76,6 +86,8 @@ function walk(value: unknown, found: FoundRecord, depth = 0): void {
   if (typeof value === 'object') {
     const obj = value as Record<string, unknown>;
     if (typeof obj.ok === 'boolean' && found.ok === undefined) found.ok = obj.ok;
+    // An MCP-level error ({isError: true, content: [...]}) carries no `ok`.
+    if (obj.isError === true) found.ok = false;
     if (typeof obj.action === 'string' && found.action === undefined) found.action = obj.action;
     const rec = obj.record;
     if (rec && typeof rec === 'object') {
@@ -103,6 +115,19 @@ function walk(value: unknown, found: FoundRecord, depth = 0): void {
 }
 
 const input = readStdin();
+
+// PreToolUse(upsert_record): note when the write was submitted. Prints nothing.
+if (input.hook_event_name === 'PreToolUse') {
+  const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
+  if (useId && /__upsert_record$/.test(input.tool_name ?? '')) {
+    updateState(sessionKey(input), (st) => {
+      const kept = Object.entries(st.write_started ?? {}).slice(-49);
+      st.write_started = Object.fromEntries([...kept, [useId, Date.now()]]);
+    });
+  }
+  process.exit(0);
+}
+
 const match = /^mcp__[A-Za-z0-9_]+__(upsert_record|get_record|upsert_link|upsert_project|subscribe_project|poll_subscriptions)$/.exec(input.tool_name ?? '');
 
 if (match) {
@@ -171,9 +196,33 @@ if (match) {
       const intentIds = new Set(readIntents(key).map((i) => i.id));
       const covered = found.linked.filter((t) => intentIds.has(t));
       updateState(key, (st) => {
+        const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
+        const started = useId ? st.write_started?.[useId] : undefined;
+        if (useId && st.write_started) delete st.write_started[useId];
         if (id !== undefined) st.written_ids = [...new Set([...(st.written_ids ?? []), id])].slice(-200);
         if (!isIntentKind(kind)) {
           st.persisted_at = Date.now();
+          // What this write proves is persisted depends on who wrote it. The
+          // main agent writes knowing everything up to the moment it made
+          // the call (noted by this hook's PreToolUse run; an Edit issued
+          // in the same batch may land before the write returns). A
+          // documenter knows only what it was told at launch and may still
+          // fail part-way, so its run is credited when it ends cleanly (see
+          // subagent-stop). Any other subagent proves nothing.
+          // No submission time on file for an identified call (evicted, or
+          // its PreToolUse run was lost): credit nothing rather than guess.
+          // Credit needs proof of a save: the record in the response, not
+          // just the absence of an error flag.
+          const saved = found.id !== undefined;
+          if (!saved) {
+            // nothing proven
+          } else if (!input.agent_id) {
+            if (started !== undefined) coverUntil(st, started);
+            else if (!useId) coverUntil(st, st.persisted_at);
+          } else if (isDocumenter(input.agent_type)) {
+            const run = st.documenters?.[input.agent_id];
+            if (run) run.wrote = true;
+          }
           if (id !== undefined && typeof kind === 'string') {
             const rest = (st.outcomes ?? []).filter((o) => o.id !== id);
             st.outcomes = [...rest, { id, kind, title: String(title).slice(0, 160) }].slice(-20);

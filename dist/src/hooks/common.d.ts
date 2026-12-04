@@ -59,6 +59,8 @@ export declare function emitContext(eventName: string, context: string): void;
  * intervalMin <= 0 disables throttling.
  */
 export declare function throttle(key: string, intervalMin: number): boolean;
+/** Record an action as just taken, so the next throttle() call for the key waits a full interval. */
+export declare function touchThrottle(key: string): void;
 /** Record that the session performed persistable work. */
 export declare function touchMarker(key: string): void;
 /** Timestamp of a marker, or 0 when absent/unreadable. */
@@ -95,12 +97,38 @@ export interface SessionState {
     /** Last successful outcome upsert_record observed. */
     persisted_at?: number;
     /**
+     * Activity up to this time is on record, or was judged not worth one. A
+     * main-agent outcome write covers everything before the call was made; a
+     * documenter that finishes cleanly (a `Documented:` line after a write, or
+     * "Nothing to document.") covers only what preceded its launch, because it
+     * works from a summary taken then.
+     */
+    covered_until?: number;
+    /** When each in-flight outcome upsert_record was submitted, by tool_use_id. */
+    write_started?: Record<string, number>;
+    /** reqall-documenter runs seen this session, by agent id. */
+    documenters?: Record<string, DocumenterRun>;
+    /**
      * Outcome (non-intent) records this session wrote, by any writer: the main
      * agent or the reqall-documenter. The persist step updates these by id
      * instead of writing the same work a second time (GH reqall_net#128).
      */
     outcomes?: OutcomeEntry[];
 }
+export interface DocumenterRun {
+    /** Launch time (SubagentStart). */
+    at: number;
+    /** SubagentStop was seen. */
+    done?: boolean;
+    /** The run saved at least one outcome record. */
+    wrote?: boolean;
+}
+/** A documenter still running after this long is treated as lost. */
+export declare const DOCUMENTER_GRACE_MS: number;
+/** Whether a hook payload's agent type names the plugin's documenter (`reqall:reqall-documenter` or bare). */
+export declare function isDocumenter(agentType: unknown): boolean;
+/** Raise covered_until; never lowers it. */
+export declare function coverUntil(st: SessionState, t: number): void;
 export interface OutcomeEntry {
     id: number;
     kind: string;

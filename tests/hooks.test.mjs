@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, mkdirSync, writeFileSync, readFileSync, utimesSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -227,23 +227,24 @@ test('stop blocks active sessions and clears the activity marker only after veri
   assert.equal(again, null, 'marker cleared by the verification pass; idle blocks disabled');
 });
 
-test('stop blocks idle sessions at the idle interval', () => {
+test('stop blocks idle sessions at the idle interval when one is set', () => {
   const data = dataDir();
   const out = runHook(
     'stop',
     { hook_event_name: 'Stop', session_id: 's3', stop_hook_active: false },
-    { CLAUDE_PLUGIN_DATA: data },
+    { CLAUDE_PLUGIN_DATA: data, REQALL_IDLE_PERSIST_INTERVAL_MIN: '120' },
   );
   assert.equal(out.decision, 'block');
   assert.match(out.reason, /reqall:persist/);
 });
 
-test('stop is silent for idle sessions when idle interval is 0', () => {
-  const data = dataDir();
+test('stop is silent for idle sessions by default and when idle interval is 0', () => {
+  const byDefault = runHook('stop', { session_id: 's4', stop_hook_active: false }, { CLAUDE_PLUGIN_DATA: dataDir() });
+  assert.equal(byDefault, null, 'a chat-only session owes nothing the hook can see');
   const out = runHook(
     'stop',
     { session_id: 's4', stop_hook_active: false },
-    { CLAUDE_PLUGIN_DATA: data, REQALL_IDLE_PERSIST_INTERVAL_MIN: '0' },
+    { CLAUDE_PLUGIN_DATA: dataDir(), REQALL_IDLE_PERSIST_INTERVAL_MIN: '0' },
   );
   assert.equal(out, null);
 });
@@ -260,8 +261,9 @@ test('stop is silent when stop_hook_active is true', () => {
 
 test('stop throttles repeat blocks within persist interval for same session', () => {
   const data = dataDir();
-  const env = { CLAUDE_PLUGIN_DATA: data, REQALL_PERSIST_INTERVAL_MIN: '30' };
+  const env = { CLAUDE_PLUGIN_DATA: data, REQALL_PERSIST_INTERVAL_MIN: '30', REQALL_DOC_INTERVAL_MIN: '0' };
   const input = { session_id: 's6', stop_hook_active: false };
+  runHook('post-tool', { session_id: 's6', tool_name: 'Write', tool_input: { file_path: '/a.ts' } }, env);
   assert.equal(runHook('stop', input, env).decision, 'block');
   assert.equal(runHook('stop', input, env), null, 'second block within interval should be suppressed');
 });
@@ -744,13 +746,17 @@ test('post-tool treats successful Git bookkeeping as operational, not activity (
   assert.equal(runHook('stop', { session_id: 'g2', stop_hook_active: false }, env).decision, 'block');
 });
 
-test('stop persist reason tells the model bookkeeping alone is nothing to persist', () => {
+test('stop persist reason is short and leaves the rules to the persist skill', () => {
   const data = dataDir();
   const env = { CLAUDE_PLUGIN_DATA: data, REQALL_PERSIST_INTERVAL_MIN: '0', REQALL_IDLE_PERSIST_INTERVAL_MIN: '0' };
   runHook('post-tool', { session_id: 'g3', tool_name: 'Edit', tool_input: { file_path: 'a.ts' } }, env);
   const out = runHook('stop', { session_id: 'g3', stop_hook_active: false }, env);
   assert.equal(out.decision, 'block');
-  assert.match(out.reason, /bookkeeping, not work: never create a record solely for it/);
+  assert.match(out.reason, /^\[reqall\] Unpersisted work: run the reqall:persist skill with project_name="TestProj"/);
+  assert.match(out.reason, /say "Nothing to persist\." and finish/);
+  assert.ok(out.reason.length < 320, `reason is ${out.reason.length} chars`);
+  const skill = readFileSync(join(root, 'skills', 'persist', 'SKILL.md'), 'utf8');
+  assert.match(skill, /Git bookkeeping/, 'the bookkeeping rule lives in the skill the reason points to');
 });
 
 test('reqall-track remembers upsert_project and subscribe_project; user-prompt-submit then asks the model to poll', () => {
@@ -1237,12 +1243,13 @@ test('API-key mode: attributed events hide only this session\'s label; null, oth
   }
 });
 
-function trackWork(session, id, title, env) {
+function trackWork(session, id, title, env, agent = {}) {
   runHook(
     'reqall-track',
     {
       hook_event_name: 'PostToolUse',
       session_id: session,
+      ...agent,
       tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
       tool_input: { project_id: 1, kind: 'work', title },
       tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id, kind: 'work', title } } }) }],
@@ -1251,13 +1258,233 @@ function trackWork(session, id, title, env) {
   );
 }
 
-test('stop still blocks after a documenter write, and names that record', () => {
-  const env = { CLAUDE_PLUGIN_DATA: dataDir(), REQALL_DOC_INTERVAL_MIN: '0', REQALL_PERSIST_INTERVAL_MIN: '0', REQALL_IDLE_PERSIST_INTERVAL_MIN: '0' };
-  runHook('post-tool', { session_id: 'w1', tool_name: 'Write', tool_input: { file_path: '/a.ts' } }, env);
-  trackWork('w1', 901, 'WORK: documenter wrote this', env);
-  const stop = runHook('stop', { session_id: 'w1', stop_hook_active: false }, env);
-  assert.equal(stop.decision, 'block', 'a late save does not prove later edits are covered');
+const W_ENV = () => ({ CLAUDE_PLUGIN_DATA: dataDir(), REQALL_DOC_INTERVAL_MIN: '0', REQALL_PERSIST_INTERVAL_MIN: '0' });
+const DOC = { agent_type: 'reqall:reqall-documenter', agent_id: 'doc-1' };
+const edit = (session, env, file = '/a.ts') => runHook('post-tool', { session_id: session, tool_name: 'Write', tool_input: { file_path: file } }, env);
+const stopOf = (session, env) => runHook('stop', { session_id: session, stop_hook_active: false }, env);
+
+test('stop still blocks when edits followed the documenter launch, and names its record', () => {
+  const env = W_ENV();
+  edit('w1', env);
+  runHook('subagent-start', { session_id: 'w1', ...DOC }, env);
+  edit('w1', env, '/later.ts');
+  trackWork('w1', 901, 'WORK: documenter wrote this', env, DOC);
+  runHook('subagent-stop', { session_id: 'w1', ...DOC, last_assistant_message: 'Documented: #901 work "WORK: documenter wrote this" (created)' }, env);
+  const stop = stopOf('w1', env);
+  assert.equal(stop.decision, 'block', 'the documenter summarized the session as it was at launch');
   assert.match(stop.reason, /Records this session already wrote: #901 work/);
+});
+
+test('stop is silent once a documenter launched after the last edit has written', () => {
+  const env = W_ENV();
+  edit('w4', env);
+  runHook('subagent-start', { session_id: 'w4', ...DOC }, env);
+  assert.equal(stopOf('w4', env), null, 'persisting is in progress: do not ask the main agent to repeat it');
+  trackWork('w4', 904, 'WORK: covered', env, DOC);
+  assert.equal(runHook('subagent-stop', { session_id: 'w4', ...DOC, last_assistant_message: 'Documented: #904' }, env), null);
+  assert.equal(stopOf('w4', env), null, 'covered');
+  assert.equal(readdirSync(env.CLAUDE_PLUGIN_DATA).some((f) => f.startsWith('marker-activity-')), false, 'marker cleared');
+  // The skip starts the cooldown, so an idle block cannot follow immediately (record 12048).
+  assert.equal(stopOf('w4', { ...env, REQALL_IDLE_PERSIST_INTERVAL_MIN: '120' }), null);
+  edit('w4', env, '/next.ts');
+  assert.equal(stopOf('w4', env).decision, 'block', 'new activity is owed again');
+});
+
+test('a documenter that finishes without writing leaves the work owed, unless it judged it trivial', () => {
+  const env = W_ENV();
+  edit('w5', env);
+  runHook('subagent-start', { session_id: 'w5', ...DOC }, env);
+  runHook('subagent-stop', { session_id: 'w5', ...DOC, last_assistant_message: 'The Reqall server was unreachable.' }, env);
+  assert.equal(stopOf('w5', env).decision, 'block');
+
+  edit('w6', env);
+  runHook('subagent-start', { session_id: 'w6', ...DOC }, env);
+  runHook('subagent-stop', { session_id: 'w6', ...DOC, last_assistant_message: 'Nothing to document.' }, env);
+  assert.equal(stopOf('w6', env), null);
+});
+
+test('a documenter that saved one record and then failed does not cover the session', () => {
+  const env = W_ENV();
+  edit('w15', env);
+  runHook('subagent-start', { session_id: 'w15', ...DOC }, env);
+  trackWork('w15', 915, 'WORK: first of two items', env, DOC);
+  assert.equal(stopOf('w15', env), null, 'still running: wait for it');
+  runHook('subagent-stop', { session_id: 'w15', ...DOC, last_assistant_message: 'Reached the turn limit before saving the second item.' }, env);
+  assert.equal(stopOf('w15', env).decision, 'block');
+});
+
+test('a documenter report that ends on anything but its verdict line is not a clean finish', () => {
+  const env = W_ENV();
+  edit('w18', env);
+  runHook('subagent-start', { session_id: 'w18', ...DOC }, env);
+  trackWork('w18', 918, 'WORK: first item', env, DOC);
+  runHook('subagent-stop', { session_id: 'w18', ...DOC, last_assistant_message: 'Documented: #918 work "WORK: first item" (created)\nIncomplete: the second item failed to save.' }, env);
+  assert.equal(stopOf('w18', env).decision, 'block');
+
+  edit('w19', env);
+  runHook('subagent-start', { session_id: 'w19', ...DOC }, env);
+  trackWork('w19', 919, 'WORK: a', env, DOC);
+  trackWork('w19', 920, 'WORK: b', env, DOC);
+  runHook('subagent-stop', { session_id: 'w19', ...DOC, last_assistant_message: 'One link could not be repaired: #919 -> #7.\nDocumented: #919 work "WORK: a" (created)\nDocumented: #920 work "WORK: b" (created)' }, env);
+  assert.equal(stopOf('w19', env), null);
+});
+
+test('an identified write with no submission time on file is credited with nothing', () => {
+  const env = W_ENV();
+  edit('w20', env);
+  runHook('reqall-track', { session_id: 'w20', hook_event_name: 'PostToolUse', tool_use_id: 'toolu_lost', tool_name: 'mcp__plugin_reqall_reqall__upsert_record', tool_input: { project_id: 1, kind: 'work', title: 'WORK: x' }, tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id: 921, kind: 'work', title: 'WORK: x' } } }) }] }, env);
+  assert.equal(stopOf('w20', env).decision, 'block');
+});
+
+test('an MCP error or a response without the record does not count as a save', () => {
+  const env = W_ENV();
+  const call = (session, tool_response) =>
+    runHook('reqall-track', { session_id: session, hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_reqall_reqall__upsert_record', tool_input: { project_id: 1, kind: 'work', title: 'WORK: x' }, tool_response }, env);
+  edit('w21', env);
+  call('w21', { isError: true, content: [{ type: 'text', text: 'Database unavailable' }] });
+  assert.equal(stopOf('w21', env).decision, 'block');
+  assert.doesNotMatch(stopOf('w21', env).reason, /Records this session already wrote/);
+  edit('w22', env);
+  call('w22', [{ type: 'text', text: 'accepted' }]);
+  assert.equal(stopOf('w22', env).decision, 'block');
+});
+
+test('a main-agent write is credited from when it was submitted, not when it returned', () => {
+  const env = W_ENV();
+  const call = { session_id: 'w16', tool_name: 'mcp__plugin_reqall_reqall__upsert_record', tool_use_id: 'toolu_1', tool_input: { project_id: 1, kind: 'work', title: 'WORK: earlier item' } };
+  edit('w16', env);
+  assert.equal(runHook('reqall-track', { ...call, hook_event_name: 'PreToolUse' }, env), null);
+  edit('w16', env, '/same-batch.ts');
+  runHook('reqall-track', { ...call, hook_event_name: 'PostToolUse', tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id: 916, kind: 'work', title: 'WORK: earlier item' } } }) }] }, env);
+  assert.equal(stopOf('w16', env).decision, 'block', 'the edit made alongside the write is not in the record');
+  const state = JSON.parse(readFileSync(join(env.CLAUDE_PLUGIN_DATA, 'state-w16'), 'utf8'));
+  assert.deepEqual(state.write_started, {}, 'submission time is dropped once used');
+});
+
+test('a stale state lock left by a dead hook is reclaimed', () => {
+  const env = W_ENV();
+  mkdirSync(env.CLAUDE_PLUGIN_DATA, { recursive: true });
+  const lock = join(env.CLAUDE_PLUGIN_DATA, 'lock-w17');
+  writeFileSync(lock, 'dead-owner');
+  utimesSync(lock, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  const t0 = Date.now();
+  trackWork('w17', 917, 'WORK: after a crash', env);
+  assert.ok(Date.now() - t0 < 1500, 'did not wait out the full lock timeout');
+  assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_PLUGIN_DATA, 'state-w17'), 'utf8')).written_ids, [917]);
+  assert.deepEqual(readdirSync(env.CLAUDE_PLUGIN_DATA).filter((f) => f.startsWith('lock-') || f.startsWith('reclaim-')), []);
+});
+
+test('only the documenter\'s exact closing line counts as "nothing to document"', () => {
+  const env = W_ENV();
+  edit('w11', env);
+  runHook('subagent-start', { session_id: 'w11', ...DOC }, env);
+  runHook('subagent-stop', { session_id: 'w11', ...DOC, last_assistant_message: 'I cannot say "Nothing to document."; the server failed before I could persist.' }, env);
+  assert.equal(stopOf('w11', env).decision, 'block');
+
+  edit('w12', env);
+  runHook('subagent-start', { session_id: 'w12', ...DOC }, env);
+  runHook('subagent-stop', { session_id: 'w12', ...DOC, last_assistant_message: 'Formatting only.\n\nNothing to document.\n' }, env);
+  assert.equal(stopOf('w12', env), null);
+});
+
+test('an intent-only turn that is fully linked is retired, so a later rewrite of the spec is owed again', () => {
+  const env = W_ENV();
+  const spec = (title) =>
+    runHook(
+      'reqall-track',
+      {
+        session_id: 'w13',
+        tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+        tool_input: { id: 4701, kind: 'spec', title },
+        tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'updated', record: { id: 4701, kind: 'spec', title } } }) }],
+      },
+      env,
+    );
+  spec('SPEC: first scope');
+  runHook(
+    'reqall-track',
+    {
+      session_id: 'w13',
+      tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+      tool_input: { kind: 'work', title: 'WORK: did it', links: [{ target_id: 4701, relationship: 'implements' }] },
+      tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id: 913, kind: 'work', title: 'WORK: did it' }, links: [{ target_id: 4701, relationship: 'implements', action: 'created' }] } }) }],
+    },
+    env,
+  );
+  assert.equal(stopOf('w13', env), null, 'linked: nothing owed');
+  spec('SPEC: second scope');
+  const stop = stopOf('w13', env);
+  assert.equal(stop.decision, 'block', 'the earlier link does not cover the rewritten spec');
+  assert.match(stop.reason, /#4701 spec "SPEC: second scope"/);
+});
+
+test('concurrent hooks do not overwrite each other\'s session state', async () => {
+  const env = W_ENV();
+  const ids = Array.from({ length: 40 }, (_, i) => 2000 + i);
+  await Promise.all(
+    ids.map((id) =>
+      runHookAsync(
+        'reqall-track',
+        {
+          session_id: 'w14',
+          tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+          tool_input: { project_id: 1, kind: 'work', title: `WORK: ${id}` },
+          tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id, kind: 'work', title: `WORK: ${id}` } } }) }],
+        },
+        env,
+      ),
+    ),
+  );
+  const state = JSON.parse(readFileSync(join(env.CLAUDE_PLUGIN_DATA, 'state-w14'), 'utf8'));
+  assert.deepEqual([...state.written_ids].sort(), ids);
+  assert.equal(readdirSync(env.CLAUDE_PLUGIN_DATA).some((f) => f.startsWith('lock-') || f.endsWith('.tmp')), false, 'no lock or temp file left behind');
+});
+
+test('a main-agent outcome write after the last edit covers it; other subagents and unseen documenters do not', () => {
+  const env = W_ENV();
+  edit('w7', env);
+  trackWork('w7', 907, 'WORK: persisted by the main agent', env);
+  assert.equal(stopOf('w7', env), null);
+
+  edit('w8', env);
+  trackWork('w8', 908, 'WORK: from some other subagent', env, { agent_type: 'general-purpose', agent_id: 'gp-1' });
+  assert.equal(stopOf('w8', env).decision, 'block');
+
+  edit('w9', env);
+  trackWork('w9', 909, 'WORK: documenter whose launch was never seen', env, DOC);
+  assert.equal(stopOf('w9', env).decision, 'block');
+});
+
+test('written intent still blocks when the activity itself is covered', () => {
+  const env = W_ENV();
+  runHook(
+    'reqall-track',
+    {
+      session_id: 'w10',
+      tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+      tool_input: { project_id: 1, kind: 'spec', title: 'SPEC: owed' },
+      tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id: 4700, kind: 'spec', title: 'SPEC: owed' } } }) }],
+    },
+    env,
+  );
+  edit('w10', env);
+  trackWork('w10', 910, 'WORK: unlinked', env);
+  const stop = stopOf('w10', env);
+  assert.equal(stop.decision, 'block');
+  assert.match(stop.reason, /#4700 spec/);
+});
+
+test('hooks.json registers SubagentStart for the documenter under its plugin-scoped name', () => {
+  const hooks = JSON.parse(readFileSync(join(root, 'hooks', 'hooks.json'), 'utf8')).hooks;
+  const entry = hooks.SubagentStart[0];
+  assert.ok(new RegExp(entry.matcher).test('reqall:reqall-documenter'));
+  assert.match(entry.hooks[0].command, /subagent-start\.js/);
+  // The tracker stamps coverage with its own run time, so it must finish before the next tool call starts.
+  const tracker = hooks.PostToolUse.find((e) => /reqall-track/.test(e.hooks[0].command));
+  assert.notEqual(tracker.hooks[0].async, true);
+  const pre = hooks.PreToolUse.find((e) => /reqall-track/.test(e.hooks[0].command));
+  assert.ok(new RegExp(pre.matcher).test('mcp__plugin_reqall_reqall__upsert_record'));
+  assert.notEqual(pre.hooks[0].async, true);
 });
 
 test('stop names the records already written when later activity needs persisting', async () => {

@@ -1,19 +1,29 @@
 #!/usr/bin/env node
 /**
- * Stop: block turn completion to force the persist step, then verify it.
+ * Stop: block turn completion when work is owed to Reqall, then verify it.
  *
- * First pass (stop_hook_active false): sessions with recorded tool or
- * subagent activity, or written intent, block on REQALL_PERSIST_INTERVAL_MIN
- * (default 30); sessions without any activity marker still block, but only
- * on the longer REQALL_IDLE_PERSIST_INTERVAL_MIN (default 120, 0 disables
- * idle blocks) so chat-only decisions are still captured. Nothing is cleared
- * here — a block is a request, not proof that persist ran.
+ * A block is a request, not enforcement — the model can answer "Nothing to
+ * persist." — so the hook blocks only on evidence that something is unsaved,
+ * and stays quiet when the tracker has already seen the work reach Reqall.
  *
- * The block names the outcome records this session already wrote (by the
- * main agent or the reqall-documenter), so persist updates them by id rather
- * than writing the same work twice. It does not skip the block on their
- * account: a record saved late says nothing about edits made after the
- * documenter was launched.
+ * First pass (stop_hook_active false):
+ * - Written intent with no outcome linked to it blocks, on
+ *   REQALL_PERSIST_INTERVAL_MIN (default 30).
+ * - Recorded tool or subagent activity blocks on the same interval, unless
+ *   - it is covered: an outcome record was written that accounts for it
+ *     (`covered_until`, set by reqall-track and subagent-stop). The marker
+ *     clears and the turn ends; or
+ *   - a reqall-documenter launched after the last activity is still running.
+ *     The turn ends and the marker stays, so the next Stop checks what the
+ *     documenter did.
+ *   A documenter's record covers only what preceded its launch: edits made
+ *   while it ran still block.
+ * - No activity and no owed intent: silent, unless
+ *   REQALL_IDLE_PERSIST_INTERVAL_MIN is set above 0 (default 0), which
+ *   blocks chat-only sessions on that interval.
+ *
+ * The block names the outcome records this session already wrote, so persist
+ * updates them by id rather than writing the same work twice.
  *
  * Verification pass (stop_hook_active true, after our own block): the
  * activity marker clears; written intents that reqall-track saw covered by
@@ -22,7 +32,7 @@
  * the next Stop lists them again instead of silently forgetting the work.
  */
 import {
-  attributionNote,
+  DOCUMENTER_GRACE_MS,
   clearMarker,
   fmtIntent,
   intentContext,
@@ -35,7 +45,9 @@ import {
   readState,
   readStdin,
   sessionKey,
+  sessionLabel,
   throttle,
+  touchThrottle,
   updateState,
   writeIntents,
 } from './common.js';
@@ -55,19 +67,43 @@ if (!input.stop_hook_active) {
   const intents = readIntents(intentKey);
   const state = readState(sessionId);
   const reason =
-    `[reqall] Before completing this turn, invoke the reqall:persist skill to ` +
-    `classify and persist the work done in this session. Use project_name="${name}" ` +
-    `when calling reqall:upsert_project. Create a record for each distinct work item ` +
-    `and link related records. Successful git add/commit/push or gh pr create/merge ` +
-    `is bookkeeping, not work: never create a record solely for it. If the session was ` +
-    `purely Q&A, bookkeeping, or trivial, state "Nothing to persist." and finish. ` +
-    attributionNote(input) +
+    `[reqall] Unpersisted work: run the reqall:persist skill with project_name="${name}" ` +
+    `before finishing (Reqall writes carry session_id="${sessionLabel(input)}" where the ` +
+    `schema lists it). If none of it merits a record, say "Nothing to persist." and finish.` +
     outcomeContext(state) +
     intentContext(intents);
 
+  const activity = readMarker(activityKey);
+  const reconciled = new Set(state.reconciled ?? []);
   // Intent written this session is persistable work even without file edits;
   // merely consulting existing specs is not.
-  if (readMarker(activityKey) > 0 || intents.some(isWritten)) {
+  const owed = intents.filter((i) => isWritten(i) && !reconciled.has(i.id));
+  const covered = activity > 0 && (state.covered_until ?? 0) >= activity;
+  const now = Date.now();
+  const documenterRunning = Object.values(state.documenters ?? {}).some(
+    (run) => !run.done && run.at >= activity && now - run.at < DOCUMENTER_GRACE_MS,
+  );
+
+  // Intent-only turn whose every written intent already has a linked outcome.
+  const intentsSettled = activity === 0 && intents.some(isWritten);
+
+  if (owed.length === 0 && (covered || intentsSettled)) {
+    // Everything the session did is on record: same clean-up as a verified
+    // block, and the cooldown starts so an idle block cannot follow at once.
+    // Dropping the reconciled marks matters: a spec rewritten in a later turn
+    // must be owed again, not remembered as already linked.
+    clearMarker(activityKey);
+    touchThrottle(persistKey);
+    if (intents.length > 0) writeIntents(intentKey, []);
+    updateState(sessionId, (st) => {
+      delete st.block_at;
+      delete st.reblocked;
+      delete st.reconciled;
+    });
+  } else if (owed.length === 0 && activity > 0 && documenterRunning) {
+    // Persisting is in progress. Leave the marker: the next Stop finds the
+    // activity covered, or blocks if the documenter wrote nothing.
+  } else if (activity > 0 || owed.length > 0) {
     const interval = intervalEnv('REQALL_PERSIST_INTERVAL_MIN', 30);
     if (throttle(persistKey, interval)) {
       updateState(sessionId, (st) => {
@@ -77,7 +113,7 @@ if (!input.stop_hook_active) {
       block(reason);
     }
   } else {
-    const idleInterval = intervalEnv('REQALL_IDLE_PERSIST_INTERVAL_MIN', 120);
+    const idleInterval = intervalEnv('REQALL_IDLE_PERSIST_INTERVAL_MIN', 0);
     if (idleInterval > 0 && throttle(persistKey, idleInterval)) {
       block(reason);
     }
