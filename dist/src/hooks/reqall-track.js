@@ -22,8 +22,12 @@
  * - subscribe_project → subscribed_project_id, so UserPromptSubmit knows the
  *   model already subscribed and can ask it to poll, or to rebind after the
  *   session's project changes. The name the subscription was bound under is
- *   filled by whichever of the two trackers lands second (this hook runs
- *   async, so upsert_project's may finish after subscribe_project's).
+ *   filled by whichever of the two trackers lands second (parallel tool
+ *   calls run their hooks side by side, so upsert_project's may finish
+ *   after subscribe_project's).
+ *
+ * Registered synchronous: coverage is stamped with this hook's run time, so
+ * it must finish before the session's next tool call can record activity.
  * - poll_subscriptions by the model → own-write ids whose actor=self events
  *   were delivered are retired, so a later same-account edit still shows.
  *

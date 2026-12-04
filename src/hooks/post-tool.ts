@@ -50,7 +50,8 @@ if (mutating) {
       eventName,
       `[reqall] Recent tool activity may be worth persisting. When you reach a natural ` +
         `pause, launch the reqall-documenter agent (run_in_background=true) with a concise ` +
-        `summary of the work just performed and project_name="${name}". It follows the ` +
+        `summary of all work in this session not yet recorded in Reqall and ` +
+        `project_name="${name}". It follows the ` +
         `reqall:document skill and silently skips trivial changes. Routing: ` +
         `machine-specific config/fixes -> "${machineProjectName()}", account-wide ` +
         `preferences/conventions -> ".user", repo work -> the given project_name. Include ` +

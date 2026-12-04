@@ -57,9 +57,13 @@ if (!input.stop_hook_active) {
     const covered = activity > 0 && (state.covered_until ?? 0) >= activity;
     const now = Date.now();
     const documenterRunning = Object.values(state.documenters ?? {}).some((run) => !run.done && run.at >= activity && now - run.at < DOCUMENTER_GRACE_MS);
-    if (owed.length === 0 && covered) {
+    // Intent-only turn whose every written intent already has a linked outcome.
+    const intentsSettled = activity === 0 && intents.some(isWritten);
+    if (owed.length === 0 && (covered || intentsSettled)) {
         // Everything the session did is on record: same clean-up as a verified
         // block, and the cooldown starts so an idle block cannot follow at once.
+        // Dropping the reconciled marks matters: a spec rewritten in a later turn
+        // must be owed again, not remembered as already linked.
         clearMarker(activityKey);
         touchThrottle(persistKey);
         if (intents.length > 0)

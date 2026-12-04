@@ -6,7 +6,7 @@
  * "no action". See https://code.claude.com/docs/en/hooks
  */
 import { resolveProjectBinding, machineProjectName as policyMachineProjectName, extractProjectHint as policyProjectHint } from './project-policy.js';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, } from 'node:fs';
+import { appendFileSync, existsSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, } from 'node:fs';
 import { join } from 'node:path';
 export function readStdin() {
     try {
@@ -203,17 +203,67 @@ export function readState(key) {
         return {};
     }
 }
-export function updateState(key, mutate) {
-    const st = readState(key);
+const LOCK_WAIT_MS = 2_000;
+const LOCK_STALE_MS = 5_000;
+/**
+ * Hold a per-session lock file for the duration of fn. Several hooks run
+ * async and each is its own process, so an unlocked read-modify-write of the
+ * state file lets one hook overwrite another's update. Best-effort: a lock
+ * left by a dead process is broken after LOCK_STALE_MS, and after
+ * LOCK_WAIT_MS fn runs anyway rather than dropping the update.
+ */
+function withStateLock(key, fn) {
+    const lock = stateFile('lock', key);
+    const sleeper = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    let held = false;
     try {
-        mutate(st);
         mkdirSync(stateDir(), { recursive: true });
-        writeFileSync(stateFile('state', key), JSON.stringify(st));
+        while (!held && Date.now() < deadline) {
+            try {
+                closeSync(openSync(lock, 'wx'));
+                held = true;
+            }
+            catch {
+                try {
+                    if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS)
+                        rmSync(lock, { force: true });
+                }
+                catch {
+                    // released between the open and the stat: retry at once
+                }
+                Atomics.wait(sleeper, 0, 0, 5);
+            }
+        }
     }
     catch {
-        // best-effort bookkeeping
+        // no state directory: fn's own writes will fail and be ignored
     }
-    return st;
+    try {
+        return fn();
+    }
+    finally {
+        if (held)
+            rmSync(lock, { force: true });
+    }
+}
+export function updateState(key, mutate) {
+    return withStateLock(key, () => {
+        const st = readState(key);
+        try {
+            mutate(st);
+            mkdirSync(stateDir(), { recursive: true });
+            // Write then rename, so a concurrent reader never sees a partial file.
+            const file = stateFile('state', key);
+            const tmp = `${file}.${process.pid}.tmp`;
+            writeFileSync(tmp, JSON.stringify(st));
+            renameSync(tmp, file);
+        }
+        catch {
+            // best-effort bookkeeping
+        }
+        return st;
+    });
 }
 /** Remove every state, marker, throttle, and intent file belonging to a session. */
 export function cleanupSession(key) {

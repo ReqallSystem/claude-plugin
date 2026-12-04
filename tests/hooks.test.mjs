@@ -1303,6 +1303,72 @@ test('a documenter that finishes without writing leaves the work owed, unless it
   assert.equal(stopOf('w6', env), null);
 });
 
+test('only the documenter\'s exact closing line counts as "nothing to document"', () => {
+  const env = W_ENV();
+  edit('w11', env);
+  runHook('subagent-start', { session_id: 'w11', ...DOC }, env);
+  runHook('subagent-stop', { session_id: 'w11', ...DOC, last_assistant_message: 'I cannot say "Nothing to document."; the server failed before I could persist.' }, env);
+  assert.equal(stopOf('w11', env).decision, 'block');
+
+  edit('w12', env);
+  runHook('subagent-start', { session_id: 'w12', ...DOC }, env);
+  runHook('subagent-stop', { session_id: 'w12', ...DOC, last_assistant_message: 'Formatting only.\n\nNothing to document.\n' }, env);
+  assert.equal(stopOf('w12', env), null);
+});
+
+test('an intent-only turn that is fully linked is retired, so a later rewrite of the spec is owed again', () => {
+  const env = W_ENV();
+  const spec = (title) =>
+    runHook(
+      'reqall-track',
+      {
+        session_id: 'w13',
+        tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+        tool_input: { id: 4701, kind: 'spec', title },
+        tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'updated', record: { id: 4701, kind: 'spec', title } } }) }],
+      },
+      env,
+    );
+  spec('SPEC: first scope');
+  runHook(
+    'reqall-track',
+    {
+      session_id: 'w13',
+      tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+      tool_input: { kind: 'work', title: 'WORK: did it', links: [{ target_id: 4701, relationship: 'implements' }] },
+      tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id: 913, kind: 'work', title: 'WORK: did it' }, links: [{ target_id: 4701, relationship: 'implements', action: 'created' }] } }) }],
+    },
+    env,
+  );
+  assert.equal(stopOf('w13', env), null, 'linked: nothing owed');
+  spec('SPEC: second scope');
+  const stop = stopOf('w13', env);
+  assert.equal(stop.decision, 'block', 'the earlier link does not cover the rewritten spec');
+  assert.match(stop.reason, /#4701 spec "SPEC: second scope"/);
+});
+
+test('concurrent hooks do not overwrite each other\'s session state', async () => {
+  const env = W_ENV();
+  const ids = Array.from({ length: 12 }, (_, i) => 2000 + i);
+  await Promise.all(
+    ids.map((id) =>
+      runHookAsync(
+        'reqall-track',
+        {
+          session_id: 'w14',
+          tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+          tool_input: { project_id: 1, kind: 'work', title: `WORK: ${id}` },
+          tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id, kind: 'work', title: `WORK: ${id}` } } }) }],
+        },
+        env,
+      ),
+    ),
+  );
+  const state = JSON.parse(readFileSync(join(env.CLAUDE_PLUGIN_DATA, 'state-w14'), 'utf8'));
+  assert.deepEqual([...state.written_ids].sort(), ids);
+  assert.equal(readdirSync(env.CLAUDE_PLUGIN_DATA).some((f) => f.startsWith('lock-') || f.endsWith('.tmp')), false, 'no lock or temp file left behind');
+});
+
 test('a main-agent outcome write after the last edit covers it; other subagents and unseen documenters do not', () => {
   const env = W_ENV();
   edit('w7', env);
@@ -1342,6 +1408,9 @@ test('hooks.json registers SubagentStart for the documenter under its plugin-sco
   const entry = hooks.SubagentStart[0];
   assert.ok(new RegExp(entry.matcher).test('reqall:reqall-documenter'));
   assert.match(entry.hooks[0].command, /subagent-start\.js/);
+  // The tracker stamps coverage with its own run time, so it must finish before the next tool call starts.
+  const tracker = hooks.PostToolUse.find((e) => /reqall-track/.test(e.hooks[0].command));
+  assert.notEqual(tracker.hooks[0].async, true);
 });
 
 test('stop names the records already written when later activity needs persisting', async () => {

@@ -77,8 +77,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/hooks/reqall-track.js\"",
-            "timeout": 15,
-            "async": true
+            "timeout": 15
           }
         ]
       }
