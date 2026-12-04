@@ -62,6 +62,9 @@ function walk(value, found, depth = 0) {
         const obj = value;
         if (typeof obj.ok === 'boolean' && found.ok === undefined)
             found.ok = obj.ok;
+        // An MCP-level error ({isError: true, content: [...]}) carries no `ok`.
+        if (obj.isError === true)
+            found.ok = false;
         if (typeof obj.action === 'string' && found.action === undefined)
             found.action = obj.action;
         const rec = obj.record;
@@ -192,7 +195,13 @@ if (match) {
                     // subagent-stop). Any other subagent proves nothing.
                     // No submission time on file for an identified call (evicted, or
                     // its PreToolUse run was lost): credit nothing rather than guess.
-                    if (!input.agent_id) {
+                    // Credit needs proof of a save: the record in the response, not
+                    // just the absence of an error flag.
+                    const saved = found.id !== undefined;
+                    if (!saved) {
+                        // nothing proven
+                    }
+                    else if (!input.agent_id) {
                         if (started !== undefined)
                             coverUntil(st, started);
                         else if (!useId)

@@ -1336,6 +1336,19 @@ test('an identified write with no submission time on file is credited with nothi
   assert.equal(stopOf('w20', env).decision, 'block');
 });
 
+test('an MCP error or a response without the record does not count as a save', () => {
+  const env = W_ENV();
+  const call = (session, tool_response) =>
+    runHook('reqall-track', { session_id: session, hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_reqall_reqall__upsert_record', tool_input: { project_id: 1, kind: 'work', title: 'WORK: x' }, tool_response }, env);
+  edit('w21', env);
+  call('w21', { isError: true, content: [{ type: 'text', text: 'Database unavailable' }] });
+  assert.equal(stopOf('w21', env).decision, 'block');
+  assert.doesNotMatch(stopOf('w21', env).reason, /Records this session already wrote/);
+  edit('w22', env);
+  call('w22', [{ type: 'text', text: 'accepted' }]);
+  assert.equal(stopOf('w22', env).decision, 'block');
+});
+
 test('a main-agent write is credited from when it was submitted, not when it returned', () => {
   const env = W_ENV();
   const call = { session_id: 'w16', tool_name: 'mcp__plugin_reqall_reqall__upsert_record', tool_use_id: 'toolu_1', tool_input: { project_id: 1, kind: 'work', title: 'WORK: earlier item' } };
