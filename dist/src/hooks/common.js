@@ -6,7 +6,7 @@
  * "no action". See https://code.claude.com/docs/en/hooks
  */
 import { resolveProjectBinding, machineProjectName as policyMachineProjectName, extractProjectHint as policyProjectHint } from './project-policy.js';
-import { appendFileSync, existsSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, } from 'node:fs';
 import { join } from 'node:path';
 export function readStdin() {
     try {
@@ -214,6 +214,7 @@ const LOCK_STALE_MS = 5_000;
  */
 function withStateLock(key, fn) {
     const lock = stateFile('lock', key);
+    const token = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
     const sleeper = new Int32Array(new SharedArrayBuffer(4));
     const deadline = Date.now() + LOCK_WAIT_MS;
     let held = false;
@@ -221,17 +222,11 @@ function withStateLock(key, fn) {
         mkdirSync(stateDir(), { recursive: true });
         while (!held && Date.now() < deadline) {
             try {
-                closeSync(openSync(lock, 'wx'));
+                writeFileSync(lock, token, { flag: 'wx' });
                 held = true;
             }
             catch {
-                try {
-                    if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS)
-                        rmSync(lock, { force: true });
-                }
-                catch {
-                    // released between the open and the stat: retry at once
-                }
+                reclaimStaleLock(lock, token);
                 Atomics.wait(sleeper, 0, 0, 5);
             }
         }
@@ -243,8 +238,41 @@ function withStateLock(key, fn) {
         return fn();
     }
     finally {
-        if (held)
-            rmSync(lock, { force: true });
+        // Release only a lock that is still ours; a reclaimer may have replaced it.
+        if (held) {
+            try {
+                if (readFileSync(lock, 'utf-8') === token)
+                    rmSync(lock, { force: true });
+            }
+            catch {
+                // already gone
+            }
+        }
+    }
+}
+/**
+ * Remove a lock whose owner died. The lock is moved aside first and then
+ * checked: if what was moved is not the stale lock that was seen (another
+ * hook reclaimed it and took a fresh one in between), it is put back.
+ */
+function reclaimStaleLock(lock, token) {
+    try {
+        const seen = readFileSync(lock, 'utf-8');
+        if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS)
+            return;
+        const aside = `${lock}.${token}.stale`;
+        renameSync(lock, aside);
+        try {
+            if (readFileSync(aside, 'utf-8') !== seen)
+                linkSync(aside, lock);
+        }
+        catch {
+            // a new owner already holds the lock path: leave theirs
+        }
+        rmSync(aside, { force: true });
+    }
+    catch {
+        // released or reclaimed by someone else meanwhile: retry
     }
 }
 export function updateState(key, mutate) {

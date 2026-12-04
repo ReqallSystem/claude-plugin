@@ -33,6 +33,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "mcp__plugin_reqall_reqall__upsert_record|mcp__Reqall__upsert_record",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/src/hooks/reqall-track.js\"",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [

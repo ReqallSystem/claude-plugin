@@ -9,9 +9,8 @@ import { resolveProjectBinding, machineProjectName as policyMachineProjectName, 
 import {
   appendFileSync,
   existsSync,
-  closeSync,
+  linkSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -250,11 +249,14 @@ export interface SessionState {
   persisted_at?: number;
   /**
    * Activity up to this time is on record, or was judged not worth one. A
-   * main-agent outcome write covers everything before it; a documenter's
-   * write (or its "Nothing to document.") covers only what preceded its
-   * launch, because it works from a summary taken then.
+   * main-agent outcome write covers everything before the call was made; a
+   * documenter that finishes cleanly (a `Documented:` line after a write, or
+   * "Nothing to document.") covers only what preceded its launch, because it
+   * works from a summary taken then.
    */
   covered_until?: number;
+  /** When each in-flight outcome upsert_record was submitted, by tool_use_id. */
+  write_started?: Record<string, number>;
   /** reqall-documenter runs seen this session, by agent id. */
   documenters?: Record<string, DocumenterRun>;
   /**
@@ -270,6 +272,8 @@ export interface DocumenterRun {
   at: number;
   /** SubagentStop was seen. */
   done?: boolean;
+  /** The run saved at least one outcome record. */
+  wrote?: boolean;
 }
 
 /** A documenter still running after this long is treated as lost. */
@@ -323,6 +327,7 @@ const LOCK_STALE_MS = 5_000;
  */
 function withStateLock<T>(key: string, fn: () => T): T {
   const lock = stateFile('lock', key);
+  const token = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
   const sleeper = new Int32Array(new SharedArrayBuffer(4));
   const deadline = Date.now() + LOCK_WAIT_MS;
   let held = false;
@@ -330,14 +335,10 @@ function withStateLock<T>(key: string, fn: () => T): T {
     mkdirSync(stateDir(), { recursive: true });
     while (!held && Date.now() < deadline) {
       try {
-        closeSync(openSync(lock, 'wx'));
+        writeFileSync(lock, token, { flag: 'wx' });
         held = true;
       } catch {
-        try {
-          if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true });
-        } catch {
-          // released between the open and the stat: retry at once
-        }
+        reclaimStaleLock(lock, token);
         Atomics.wait(sleeper, 0, 0, 5);
       }
     }
@@ -347,7 +348,36 @@ function withStateLock<T>(key: string, fn: () => T): T {
   try {
     return fn();
   } finally {
-    if (held) rmSync(lock, { force: true });
+    // Release only a lock that is still ours; a reclaimer may have replaced it.
+    if (held) {
+      try {
+        if (readFileSync(lock, 'utf-8') === token) rmSync(lock, { force: true });
+      } catch {
+        // already gone
+      }
+    }
+  }
+}
+
+/**
+ * Remove a lock whose owner died. The lock is moved aside first and then
+ * checked: if what was moved is not the stale lock that was seen (another
+ * hook reclaimed it and took a fresh one in between), it is put back.
+ */
+function reclaimStaleLock(lock: string, token: string): void {
+  try {
+    const seen = readFileSync(lock, 'utf-8');
+    if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS) return;
+    const aside = `${lock}.${token}.stale`;
+    renameSync(lock, aside);
+    try {
+      if (readFileSync(aside, 'utf-8') !== seen) linkSync(aside, lock);
+    } catch {
+      // a new owner already holds the lock path: leave theirs
+    }
+    rmSync(aside, { force: true });
+  } catch {
+    // released or reclaimed by someone else meanwhile: retry
   }
 }
 

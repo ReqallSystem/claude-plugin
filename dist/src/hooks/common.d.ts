@@ -98,11 +98,14 @@ export interface SessionState {
     persisted_at?: number;
     /**
      * Activity up to this time is on record, or was judged not worth one. A
-     * main-agent outcome write covers everything before it; a documenter's
-     * write (or its "Nothing to document.") covers only what preceded its
-     * launch, because it works from a summary taken then.
+     * main-agent outcome write covers everything before the call was made; a
+     * documenter that finishes cleanly (a `Documented:` line after a write, or
+     * "Nothing to document.") covers only what preceded its launch, because it
+     * works from a summary taken then.
      */
     covered_until?: number;
+    /** When each in-flight outcome upsert_record was submitted, by tool_use_id. */
+    write_started?: Record<string, number>;
     /** reqall-documenter runs seen this session, by agent id. */
     documenters?: Record<string, DocumenterRun>;
     /**
@@ -117,6 +120,8 @@ export interface DocumenterRun {
     at: number;
     /** SubagentStop was seen. */
     done?: boolean;
+    /** The run saved at least one outcome record. */
+    wrote?: boolean;
 }
 /** A documenter still running after this long is treated as lost. */
 export declare const DOCUMENTER_GRACE_MS: number;

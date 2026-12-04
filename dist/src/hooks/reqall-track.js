@@ -26,8 +26,10 @@
  *   calls run their hooks side by side, so upsert_project's may finish
  *   after subscribe_project's).
  *
- * Registered synchronous: coverage is stamped with this hook's run time, so
- * it must finish before the session's next tool call can record activity.
+ * Also registered on PreToolUse for upsert_record, where it only notes the
+ * submission time that a main-agent outcome write is later credited with.
+ * Both registrations are synchronous so that time is on file before the
+ * write, and the write's result before the session's next tool call.
  * - poll_subscriptions by the model → own-write ids whose actor=self events
  *   were delivered are retired, so a later same-account edit still shows.
  *
@@ -91,6 +93,17 @@ function walk(value, found, depth = 0) {
     }
 }
 const input = readStdin();
+// PreToolUse(upsert_record): note when the write was submitted. Prints nothing.
+if (input.hook_event_name === 'PreToolUse') {
+    const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
+    if (useId && /__upsert_record$/.test(input.tool_name ?? '')) {
+        updateState(sessionKey(input), (st) => {
+            const kept = Object.entries(st.write_started ?? {}).slice(-19);
+            st.write_started = Object.fromEntries([...kept, [useId, Date.now()]]);
+        });
+    }
+    process.exit(0);
+}
 const match = /^mcp__[A-Za-z0-9_]+__(upsert_record|get_record|upsert_link|upsert_project|subscribe_project|poll_subscriptions)$/.exec(input.tool_name ?? '');
 if (match) {
     const op = match[1];
@@ -167,16 +180,22 @@ if (match) {
                 if (!isIntentKind(kind)) {
                     st.persisted_at = Date.now();
                     // What this write proves is persisted depends on who wrote it. The
-                    // main agent writes knowing everything up to now. A documenter
-                    // knows only what it was told at launch, so later edits stay owed.
-                    // Any other subagent, or a documenter whose launch was not seen,
-                    // proves nothing about the session's activity.
+                    // main agent writes knowing everything up to the moment it made
+                    // the call (noted by this hook's PreToolUse run; an Edit issued
+                    // in the same batch may land before the write returns). A
+                    // documenter knows only what it was told at launch and may still
+                    // fail part-way, so its run is credited when it ends cleanly (see
+                    // subagent-stop). Any other subagent proves nothing.
+                    const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
+                    const started = useId ? st.write_started?.[useId] : undefined;
+                    if (useId && st.write_started)
+                        delete st.write_started[useId];
                     if (!input.agent_id)
-                        coverUntil(st, st.persisted_at);
+                        coverUntil(st, started ?? st.persisted_at);
                     else if (isDocumenter(input.agent_type)) {
                         const run = st.documenters?.[input.agent_id];
                         if (run)
-                            coverUntil(st, run.at);
+                            run.wrote = true;
                     }
                     if (id !== undefined && typeof kind === 'string') {
                         const rest = (st.outcomes ?? []).filter((o) => o.id !== id);

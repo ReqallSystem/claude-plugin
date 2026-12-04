@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, mkdirSync, writeFileSync, readFileSync, utimesSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -1303,6 +1303,41 @@ test('a documenter that finishes without writing leaves the work owed, unless it
   assert.equal(stopOf('w6', env), null);
 });
 
+test('a documenter that saved one record and then failed does not cover the session', () => {
+  const env = W_ENV();
+  edit('w15', env);
+  runHook('subagent-start', { session_id: 'w15', ...DOC }, env);
+  trackWork('w15', 915, 'WORK: first of two items', env, DOC);
+  assert.equal(stopOf('w15', env), null, 'still running: wait for it');
+  runHook('subagent-stop', { session_id: 'w15', ...DOC, last_assistant_message: 'Reached the turn limit before saving the second item.' }, env);
+  assert.equal(stopOf('w15', env).decision, 'block');
+});
+
+test('a main-agent write is credited from when it was submitted, not when it returned', () => {
+  const env = W_ENV();
+  const call = { session_id: 'w16', tool_name: 'mcp__plugin_reqall_reqall__upsert_record', tool_use_id: 'toolu_1', tool_input: { project_id: 1, kind: 'work', title: 'WORK: earlier item' } };
+  edit('w16', env);
+  assert.equal(runHook('reqall-track', { ...call, hook_event_name: 'PreToolUse' }, env), null);
+  edit('w16', env, '/same-batch.ts');
+  runHook('reqall-track', { ...call, hook_event_name: 'PostToolUse', tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id: 916, kind: 'work', title: 'WORK: earlier item' } } }) }] }, env);
+  assert.equal(stopOf('w16', env).decision, 'block', 'the edit made alongside the write is not in the record');
+  const state = JSON.parse(readFileSync(join(env.CLAUDE_PLUGIN_DATA, 'state-w16'), 'utf8'));
+  assert.deepEqual(state.write_started, {}, 'submission time is dropped once used');
+});
+
+test('a stale state lock left by a dead hook is reclaimed', () => {
+  const env = W_ENV();
+  mkdirSync(env.CLAUDE_PLUGIN_DATA, { recursive: true });
+  const lock = join(env.CLAUDE_PLUGIN_DATA, 'lock-w17');
+  writeFileSync(lock, 'dead-owner');
+  utimesSync(lock, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  const t0 = Date.now();
+  trackWork('w17', 917, 'WORK: after a crash', env);
+  assert.ok(Date.now() - t0 < 1500, 'did not wait out the full lock timeout');
+  assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_PLUGIN_DATA, 'state-w17'), 'utf8')).written_ids, [917]);
+  assert.deepEqual(readdirSync(env.CLAUDE_PLUGIN_DATA).filter((f) => f.startsWith('lock-')), []);
+});
+
 test('only the documenter\'s exact closing line counts as "nothing to document"', () => {
   const env = W_ENV();
   edit('w11', env);
@@ -1349,7 +1384,7 @@ test('an intent-only turn that is fully linked is retired, so a later rewrite of
 
 test('concurrent hooks do not overwrite each other\'s session state', async () => {
   const env = W_ENV();
-  const ids = Array.from({ length: 12 }, (_, i) => 2000 + i);
+  const ids = Array.from({ length: 40 }, (_, i) => 2000 + i);
   await Promise.all(
     ids.map((id) =>
       runHookAsync(
@@ -1411,6 +1446,9 @@ test('hooks.json registers SubagentStart for the documenter under its plugin-sco
   // The tracker stamps coverage with its own run time, so it must finish before the next tool call starts.
   const tracker = hooks.PostToolUse.find((e) => /reqall-track/.test(e.hooks[0].command));
   assert.notEqual(tracker.hooks[0].async, true);
+  const pre = hooks.PreToolUse.find((e) => /reqall-track/.test(e.hooks[0].command));
+  assert.ok(new RegExp(pre.matcher).test('mcp__plugin_reqall_reqall__upsert_record'));
+  assert.notEqual(pre.hooks[0].async, true);
 });
 
 test('stop names the records already written when later activity needs persisting', async () => {

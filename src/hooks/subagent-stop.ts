@@ -4,8 +4,9 @@
  * persist cadence — subagent output (plans, findings) is persistable work.
  *
  * The reqall-documenter is the exception: it is the persist step, not work.
- * Its end is marked on its run entry, and a final line of exactly
- * "Nothing to document." counts as coverage of everything before its launch, the same as a write.
+ * Its end is marked on its run entry, and a clean finish — a `Documented:`
+ * line after a write, or a final "Nothing to document." — counts as
+ * coverage of everything before its launch.
  *
  * Side-effect only: per current hook docs, SubagentStop JSON output cannot
  * inject context into the parent conversation, so this hook prints nothing.
@@ -21,10 +22,14 @@ if (isDocumenter(input.agent_type)) {
       const run = st.documenters?.[id];
       if (!run) return;
       run.done = true;
-      // Only the agent's fixed closing line counts; a message that merely
-      // mentions the phrase (an error report, say) proves nothing.
+      // Credit the run only when it ended cleanly: its fixed closing line
+      // after a write the tracker saw, or a final "Nothing to document.".
+      // A run that hit an error or its turn limit says neither, and a
+      // message that merely mentions a phrase proves nothing.
       const lines = last.split('\n').map((l) => l.trim()).filter(Boolean);
-      if (lines[lines.length - 1] === 'Nothing to document.') coverUntil(st, run.at);
+      const skipped = lines[lines.length - 1] === 'Nothing to document.';
+      const documented = run.wrote === true && lines.some((l) => /^Documented: #\d+/.test(l));
+      if (skipped || documented) coverUntil(st, run.at);
     });
   }
 } else {
