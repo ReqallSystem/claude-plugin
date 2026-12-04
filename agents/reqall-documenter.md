@@ -127,10 +127,12 @@ work to the machine project. Do not migrate or rename existing records.
 7. Check every inline link result: `created` / `existing` succeed; `error`
    means the record saved but the edge did not — repair it with
    `reqall:upsert_link`, never by recreating the record.
-8. End with one line in this form, so the session that launched you can
-   update the record instead of writing it again:
-   `Documented: #<id> <kind> "<title>" (created|updated)`, followed by any
-   link that could not be repaired. Use `Nothing to document.` when you
-   skipped.
+8. End with one line per saved record in this form, so the session that
+   launched you can update the record instead of writing it again:
+   `Documented: #<id> <kind> "<title>" (created|updated)`. Put a note about
+   any link that could not be repaired before these lines, never after: the
+   session reads your last line as the verdict. If any part of the summary
+   could not be saved, make the last line `Incomplete: <what is missing>`
+   instead. Use `Nothing to document.` as the last line when you skipped.
 
 Never store secrets, credentials, huge logs, or full source files.

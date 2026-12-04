@@ -1313,6 +1313,29 @@ test('a documenter that saved one record and then failed does not cover the sess
   assert.equal(stopOf('w15', env).decision, 'block');
 });
 
+test('a documenter report that ends on anything but its verdict line is not a clean finish', () => {
+  const env = W_ENV();
+  edit('w18', env);
+  runHook('subagent-start', { session_id: 'w18', ...DOC }, env);
+  trackWork('w18', 918, 'WORK: first item', env, DOC);
+  runHook('subagent-stop', { session_id: 'w18', ...DOC, last_assistant_message: 'Documented: #918 work "WORK: first item" (created)\nIncomplete: the second item failed to save.' }, env);
+  assert.equal(stopOf('w18', env).decision, 'block');
+
+  edit('w19', env);
+  runHook('subagent-start', { session_id: 'w19', ...DOC }, env);
+  trackWork('w19', 919, 'WORK: a', env, DOC);
+  trackWork('w19', 920, 'WORK: b', env, DOC);
+  runHook('subagent-stop', { session_id: 'w19', ...DOC, last_assistant_message: 'One link could not be repaired: #919 -> #7.\nDocumented: #919 work "WORK: a" (created)\nDocumented: #920 work "WORK: b" (created)' }, env);
+  assert.equal(stopOf('w19', env), null);
+});
+
+test('an identified write with no submission time on file is credited with nothing', () => {
+  const env = W_ENV();
+  edit('w20', env);
+  runHook('reqall-track', { session_id: 'w20', hook_event_name: 'PostToolUse', tool_use_id: 'toolu_lost', tool_name: 'mcp__plugin_reqall_reqall__upsert_record', tool_input: { project_id: 1, kind: 'work', title: 'WORK: x' }, tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id: 921, kind: 'work', title: 'WORK: x' } } }) }] }, env);
+  assert.equal(stopOf('w20', env).decision, 'block');
+});
+
 test('a main-agent write is credited from when it was submitted, not when it returned', () => {
   const env = W_ENV();
   const call = { session_id: 'w16', tool_name: 'mcp__plugin_reqall_reqall__upsert_record', tool_use_id: 'toolu_1', tool_input: { project_id: 1, kind: 'work', title: 'WORK: earlier item' } };
@@ -1335,7 +1358,7 @@ test('a stale state lock left by a dead hook is reclaimed', () => {
   trackWork('w17', 917, 'WORK: after a crash', env);
   assert.ok(Date.now() - t0 < 1500, 'did not wait out the full lock timeout');
   assert.deepEqual(JSON.parse(readFileSync(join(env.CLAUDE_PLUGIN_DATA, 'state-w17'), 'utf8')).written_ids, [917]);
-  assert.deepEqual(readdirSync(env.CLAUDE_PLUGIN_DATA).filter((f) => f.startsWith('lock-')), []);
+  assert.deepEqual(readdirSync(env.CLAUDE_PLUGIN_DATA).filter((f) => f.startsWith('lock-') || f.startsWith('reclaim-')), []);
 });
 
 test('only the documenter\'s exact closing line counts as "nothing to document"', () => {

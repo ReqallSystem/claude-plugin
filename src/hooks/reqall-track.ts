@@ -119,7 +119,7 @@ if (input.hook_event_name === 'PreToolUse') {
   const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
   if (useId && /__upsert_record$/.test(input.tool_name ?? '')) {
     updateState(sessionKey(input), (st) => {
-      const kept = Object.entries(st.write_started ?? {}).slice(-19);
+      const kept = Object.entries(st.write_started ?? {}).slice(-49);
       st.write_started = Object.fromEntries([...kept, [useId, Date.now()]]);
     });
   }
@@ -194,6 +194,9 @@ if (match) {
       const intentIds = new Set(readIntents(key).map((i) => i.id));
       const covered = found.linked.filter((t) => intentIds.has(t));
       updateState(key, (st) => {
+        const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
+        const started = useId ? st.write_started?.[useId] : undefined;
+        if (useId && st.write_started) delete st.write_started[useId];
         if (id !== undefined) st.written_ids = [...new Set([...(st.written_ids ?? []), id])].slice(-200);
         if (!isIntentKind(kind)) {
           st.persisted_at = Date.now();
@@ -204,10 +207,12 @@ if (match) {
           // documenter knows only what it was told at launch and may still
           // fail part-way, so its run is credited when it ends cleanly (see
           // subagent-stop). Any other subagent proves nothing.
-          const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
-          const started = useId ? st.write_started?.[useId] : undefined;
-          if (useId && st.write_started) delete st.write_started[useId];
-          if (!input.agent_id) coverUntil(st, started ?? st.persisted_at);
+          // No submission time on file for an identified call (evicted, or
+          // its PreToolUse run was lost): credit nothing rather than guess.
+          if (!input.agent_id) {
+            if (started !== undefined) coverUntil(st, started);
+            else if (!useId) coverUntil(st, st.persisted_at);
+          }
           else if (isDocumenter(input.agent_type)) {
             const run = st.documenters?.[input.agent_id];
             if (run) run.wrote = true;

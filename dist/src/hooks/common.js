@@ -6,7 +6,7 @@
  * "no action". See https://code.claude.com/docs/en/hooks
  */
 import { resolveProjectBinding, machineProjectName as policyMachineProjectName, extractProjectHint as policyProjectHint } from './project-policy.js';
-import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, } from 'node:fs';
 import { join } from 'node:path';
 export function readStdin() {
     try {
@@ -226,7 +226,7 @@ function withStateLock(key, fn) {
                 held = true;
             }
             catch {
-                reclaimStaleLock(lock, token);
+                reclaimStaleLock(lock, key);
                 Atomics.wait(sleeper, 0, 0, 5);
             }
         }
@@ -238,7 +238,8 @@ function withStateLock(key, fn) {
         return fn();
     }
     finally {
-        // Release only a lock that is still ours; a reclaimer may have replaced it.
+        // Release only a lock that is still ours: one held past LOCK_STALE_MS
+        // may have been reclaimed and taken by another hook.
         if (held) {
             try {
                 if (readFileSync(lock, 'utf-8') === token)
@@ -251,25 +252,33 @@ function withStateLock(key, fn) {
     }
 }
 /**
- * Remove a lock whose owner died. The lock is moved aside first and then
- * checked: if what was moved is not the stale lock that was seen (another
- * hook reclaimed it and took a fresh one in between), it is put back.
+ * Remove a lock whose owner died. Only the holder of the reclaim file may
+ * remove a lock, and a live owner never removes one it does not own, so
+ * while the reclaim file is held a stale lock cannot be swapped for a fresh
+ * one behind the reclaimer's back. A reclaim file left by a reclaimer that
+ * itself died is dropped once it is stale too.
  */
-function reclaimStaleLock(lock, token) {
+function reclaimStaleLock(lock, key) {
+    const stale = (file) => Date.now() - statSync(file).mtimeMs > LOCK_STALE_MS;
+    const reclaim = stateFile('reclaim', key);
     try {
-        const seen = readFileSync(lock, 'utf-8');
-        if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS)
+        if (!stale(lock))
             return;
-        const aside = `${lock}.${token}.stale`;
-        renameSync(lock, aside);
         try {
-            if (readFileSync(aside, 'utf-8') !== seen)
-                linkSync(aside, lock);
+            writeFileSync(reclaim, '', { flag: 'wx' });
         }
         catch {
-            // a new owner already holds the lock path: leave theirs
+            if (stale(reclaim))
+                rmSync(reclaim, { force: true });
+            return;
         }
-        rmSync(aside, { force: true });
+        try {
+            if (stale(lock))
+                rmSync(lock, { force: true });
+        }
+        finally {
+            rmSync(reclaim, { force: true });
+        }
     }
     catch {
         // released or reclaimed by someone else meanwhile: retry
