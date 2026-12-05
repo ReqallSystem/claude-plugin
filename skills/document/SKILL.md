@@ -131,7 +131,9 @@ work to the machine project. Do not migrate or rename existing records.
 The server replaces values that look like secrets or personal data (API keys,
 tokens, private keys, connection strings, card and government id numbers,
 email addresses, phone numbers, IP addresses) with a placeholder such as
-`[redacted:github_token]` before it saves a record. Nothing is reported when
+`[redacted:github_token]` before it saves a record. Any other long
+random-looking string (a base64 blob, a generated id or token) becomes
+`[redacted:high_entropy]`; file paths are left alone. Nothing is reported when
 this happens, and the record is saved and searchable as usual. A placeholder
 in a saved record is expected: do not resend or reword the record to get the
 value stored. Write records so they make sense without such values.
