@@ -45,6 +45,113 @@ to do. That setting is gone and the browser flow replaces it. Because it lived
 in OS secure storage, it never followed you to a new machine; OAuth removes
 that failure mode entirely.
 
+## Data & privacy
+
+Reqall is a hosted memory service. Using this plugin means parts of your
+coding sessions are written to a Reqall server and stored there. This section
+lists everything the plugin runs, reads, sends and stores, so you can decide
+what to allow. The service's own policies are the
+[Privacy Policy](https://www.reqall.net/privacy) and the
+[Terms of Service](https://www.reqall.net/terms).
+
+### Where data goes
+
+All network traffic goes to one place: the **Reqall server URL** setting,
+default `https://www.reqall.net`, at its `/mcp` endpoint. The plugin contacts
+no other host. If you self-host, set the URL to your own server and nothing
+reaches reqall.net.
+
+Two paths reach that server:
+
+1. **Claude's own tool calls** (every install). The plugin's skills, its
+   `reqall-documenter` agent and its hook messages ask Claude to call the
+   Reqall MCP tools. Claude Code makes those calls over its MCP connection,
+   with the OAuth token it holds (or your `REQALL_API_KEY`). Tool calls show
+   in your session like any other tool call.
+2. **Hook scripts calling the server directly** (only when `REQALL_API_KEY`
+   is set). Hooks hold no OAuth token, so without an API key no hook makes a
+   network request. With a key, two hooks do, and send only identifiers:
+   - `UserPromptSubmit`: `upsert_project` (the project name),
+     `subscribe_project` and `poll_subscriptions` (project id and the Claude
+     Code session id), throttled by `REQALL_POLL_INTERVAL_MIN`.
+   - `SessionEnd`: `unsubscribe_project` (project id and session id).
+
+   No hook sends prompt text, file contents or command output.
+
+### What is sent
+
+| Data | When | Why |
+|------|------|-----|
+| Record text: title, body, kind, status, links | When Claude writes a record: at `reqall:persist` (prompted by the Stop and PreCompact hooks), `reqall:intend` (prompted by UserPromptSubmit and ExitPlanMode), `reqall:document` and the `reqall-documenter` agent (prompted by PostToolUse), and the user-invoked skills | This is the memory. Records are Claude's summaries of decisions, specs, issues and work, and can quote file paths, code, commands and anything else Claude includes from the session |
+| Search queries | At `reqall:context` (prompted by SessionStart), before file edits (PreToolUse asks Claude to search with the file's path), and in other skills | To find related records |
+| Project name | With every call | To scope records. See *Project name* below |
+| Session label `claude:<session id>` and subscriber id (the Claude Code session id) | With writes and subscription calls | To tell this session's writes apart from other sessions'. Not a credential |
+| `REQALL_API_KEY`, if set | Every request, as a bearer token | Authentication |
+
+The plugin never sends your prompts, transcripts, environment variables or
+files wholesale. What leaves your machine is what Claude puts into a tool
+call. Review a write the way you would any other tool call, and don't ask
+Claude to record secrets.
+
+**Project name.** The name is derived locally (see *Project identity*),
+usually from your Git `origin` remote, e.g. `org/repo`, and that name is sent
+to the server. Outside a repository with no project metadata, the fallback is
+`.machine/<hostname>/<os-user>`, which sends your short hostname and OS
+username. To avoid that, set `REQALL_PROJECT_NAME`, or set
+`REQALL_MACHINE_NAME` to replace the hostname.
+
+### What the plugin reads and stores locally
+
+- **Reads:** the hook event JSON Claude Code passes on stdin (including your
+  prompt, which `UserPromptSubmit` scans locally for a `project_name=`
+  label and for length; the prompt is not sent anywhere by the hook);
+  `git remote get-url origin`; project metadata files (`.reqall.yml`,
+  `package.json`, `go.mod`, `Cargo.toml`, `.reqall-workspace`); your OS
+  hostname and username for the fallback name; and the `REQALL_*`
+  variables listed below.
+- **Stores:** small state files under `CLAUDE_PLUGIN_DATA` (or
+  `$TMPDIR/reqall-plugin`): throttle timestamps, the bound project name and
+  id, ids of records this session wrote or read, and intent bookkeeping. No
+  record text, prompts or credentials. `SessionEnd` deletes a session's files.
+
+### What comes back into your session
+
+Search results, records and subscription updates are added to Claude's
+context. On a shared project, updates can include record titles written by
+teammates or other sessions. The plugin labels them as background context,
+not instructions, but treat records you didn't write with the same care as
+any other text Claude reads.
+
+### On the hosted server
+
+On reqall.net, records are stored in PostgreSQL hosted by Neon. To make
+search work, record text and search queries are sent to OpenAI to compute
+embeddings; records that the server's secret scan flags are stored without
+an embedding and are not sent. Projects are private unless you share them or
+make them public. Edited and deleted records keep their previous versions for
+30 days so they can be restored. See the
+[Privacy Policy](https://www.reqall.net/privacy) for the full list of
+processors, retention and your rights.
+
+### Controlling it
+
+- **Throttle the prompts:** `REQALL_INTENT_INTERVAL_MIN`,
+  `REQALL_DOC_INTERVAL_MIN`, `REQALL_PERSIST_INTERVAL_MIN` and
+  `REQALL_POLL_INTERVAL_MIN` set the minimum minutes between each kind of
+  prompt. Chat-only sessions are never asked to persist unless you set
+  `REQALL_IDLE_PERSIST_INTERVAL_MIN`.
+- **Decline a write:** every write is an ordinary MCP tool call; deny it, or
+  answer the Stop prompt with "Nothing to persist."
+- **Turn the hooks off:** individual hooks have no off switch. Disable the
+  whole plugin with `/plugin disable reqall@reqall-plugins`, or uninstall
+  it. Claude Code's `disableAllHooks` setting also stops them, along with
+  every other hook.
+- **Keep data on your own server:** self-host and set the server URL.
+- **Your data on reqall.net:** delete records and projects from the
+  dashboard or with the delete tools, export everything from your account
+  settings, and email [privacy@reqall.net](mailto:privacy@reqall.net) to
+  delete your account.
+
 ## What It Does
 
 ### Hooks
@@ -243,7 +350,7 @@ work to the machine project. Do not migrate or rename existing records.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `REQALL_API_KEY` | unset | Bearer token for headless/CI use; when set, replaces the OAuth browser flow |
-| `REQALL_PROJECT_NAME` | auto-detected | Trimmed explicit override; otherwise use the Project identity precedence below |
+| `REQALL_PROJECT_NAME` | auto-detected | Trimmed explicit override; otherwise use the Project identity precedence above |
 | `REQALL_URL` | `https://www.reqall.net` | Server origin used by hooks in API-key mode (the MCP connection itself uses the plugin's `server_url` setting) |
 | `REQALL_MACHINE_NAME` | short hostname | Overrides the hostname segment of the machine project — set in CI/containers with ephemeral hostnames |
 | `REQALL_INTENT_INTERVAL_MIN` | `15` | Minimum minutes between UserPromptSubmit intent nudges (0 disables throttling). The ExitPlanMode trigger is never throttled |
