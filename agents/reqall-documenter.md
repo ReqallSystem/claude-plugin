@@ -135,4 +135,7 @@ work to the machine project. Do not migrate or rename existing records.
    could not be saved, make the last line `Incomplete: <what is missing>`
    instead. Use `Nothing to document.` as the last line when you skipped.
 
-Never store secrets, credentials, huge logs, or full source files.
+Never store secrets, credentials, huge logs, or full source files. The server
+replaces values that look like secrets or personal data with a placeholder
+such as `[redacted:github_token]` before saving; a placeholder in a saved
+record is expected, so do not resend the record to get the value stored.
