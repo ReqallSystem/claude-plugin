@@ -124,12 +124,16 @@ any other text Claude reads.
 
 ### On the hosted server
 
-On reqall.net, records are stored in PostgreSQL hosted by Neon. To make
-search work, record text and search queries are sent to OpenAI to compute
-embeddings; records that the server's secret scan flags are stored without
-an embedding and are not sent. Projects are private unless you share them or
-make them public. Edited and deleted records keep their previous versions for
-30 days so they can be restored. See the
+On reqall.net, records are stored in PostgreSQL hosted by Neon. Before a
+record is saved, the server replaces values that look like secrets or
+personal data (API keys, tokens, card numbers, email addresses, phone
+numbers, IP addresses and similar) with a placeholder such as
+`[redacted:email]`, and does not keep the original. This is automatic and
+imperfect, so don't rely on it. To make search work, the redacted record
+text and search queries are sent to OpenAI to compute embeddings. Projects
+are private unless you share them or make them public. Edited and deleted
+records keep their previous versions for 30 days so they can be restored.
+See the
 [Privacy Policy](https://www.reqall.net/privacy) for the full list of
 processors, retention and your rights.
 
@@ -148,9 +152,9 @@ processors, retention and your rights.
   every other hook.
 - **Keep data on your own server:** self-host and set the server URL.
 - **Your data on reqall.net:** delete records and projects from the
-  dashboard or with the delete tools, export everything from your account
-  settings, and email [privacy@reqall.net](mailto:privacy@reqall.net) to
-  delete your account.
+  dashboard or with the delete tools, and export or delete your account as
+  the [Privacy Policy](https://www.reqall.net/privacy) describes. Questions
+  go to [privacy@reqall.net](mailto:privacy@reqall.net).
 
 ## What It Does
 
