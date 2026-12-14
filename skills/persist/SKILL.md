@@ -44,7 +44,7 @@ produce multiple artifacts worth tracking.
 
 Prefer **one `work` record per session** over a pile of `todo/resolved`
 records for finished steps. Work records are ephemeral: SLEEP later promotes
-their durable content into spec/arch/info records and deletes the log, so
+their durable content into spec/arch/info/proc records and deletes the log, so
 they are the right place for "what happened" narrative. Reserve `todo` for
 things still to do and `issue` for bugs.
 
@@ -173,6 +173,8 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    - Specs written, changed, or discussed
    - Tests added or updated
    - Tasks identified for future work
+   - Procedures worked out, corrected, or found to be obsolete (how a
+     recurring action is done), even when no code changed
    - Plans produced by subagents
 
    A session may produce multiple records, e.g. a bug fix

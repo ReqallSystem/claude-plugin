@@ -108,7 +108,8 @@ work to the machine project. Do not migrate or rename existing records.
    spec/open, test scenario → test/open, progress on a larger task →
    work/active, steps for a recurring action → proc/active, durable
    reference note → info/active). Write a `proc` as numbered steps, and
-   update an existing procedure instead of adding a second; when the
+   update an existing procedure instead of adding a second, and set one
+   the work showed to be obsolete to `inactive`; when the
    `kind` enum does not list `proc` (older server), use info/active. Most
    incremental activity is progress: prefer updating the session's
    existing `work` record over creating one per tool use. Prefix titles:
