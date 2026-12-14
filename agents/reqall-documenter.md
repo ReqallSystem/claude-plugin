@@ -106,11 +106,15 @@ work to the machine project. Do not migrate or rename existing records.
    issue/resolved, new bug → issue/open, completed task → todo/resolved,
    new task → todo/open, architecture decision → arch/resolved, spec →
    spec/open, test scenario → test/open, progress on a larger task →
-   work/active, durable reference note → info/active). Most incremental
-   activity is progress: prefer updating the session's existing `work`
-   record over creating one per tool use. Prefix titles: BUG:, TASK:,
-   FEAT:, REFACTOR:, ARCH:, API:, DATA:, UI:, WORK:. Body: what was done,
-   why, file paths, and details useful for future semantic search.
+   work/active, steps for a recurring action → proc/active, durable
+   reference note → info/active). Write a `proc` as numbered steps, and
+   update an existing procedure instead of adding a second; when the
+   `kind` enum does not list `proc` (older server), use info/active. Most
+   incremental activity is progress: prefer updating the session's
+   existing `work` record over creating one per tool use. Prefix titles:
+   BUG:, TASK:, FEAT:, REFACTOR:, ARCH:, API:, DATA:, UI:, PROC:, WORK:.
+   Body: what was done, why, file paths, and details useful for future
+   semantic search.
 5. Link related records found in step 3 — pass them as `links` on the
    `reqall:upsert_record` call itself when the tool schema offers that
    field (implements, tests, blocks, parent, related); use

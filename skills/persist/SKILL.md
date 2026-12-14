@@ -37,7 +37,8 @@ produce multiple artifacts worth tracking.
 | New or updated specification       | spec    | open     |
 | Test scenario added                | test    | open     |
 | Session progress log: what was done, in what order, against which intent | work | resolved (or `active` if the task continues next session) |
-| Durable reference note: fact, how-to, convention that fits no other kind | info | active |
+| Procedure: the steps for a recurring action (how to release, migrate, add a dependency) | proc | active |
+| Durable reference note: fact or convention that fits no other kind | info | active |
 | Trivial / Q&A / unclassifiable     | --      | skip     |
 | Git bookkeeping only (`git add`/`commit`/`push`, `gh pr create`/`merge`) | -- | skip |
 
@@ -47,12 +48,20 @@ their durable content into spec/arch/info records and deletes the log, so
 they are the right place for "what happened" narrative. Reserve `todo` for
 things still to do and `issue` for bugs.
 
+Write a `proc` record as numbered steps or pseudocode, one action per
+record. Search for an existing procedure first and update it instead of
+writing a second one; when the work showed a step of an existing procedure
+is wrong, correct that record; set one `inactive` when it no longer
+applies. When the `kind` enum in the tool schema does not list `proc`
+(older server), save the note as `info` instead.
+
 ## Title Conventions
 
 Prefix titles to aid scanning:
 - Issues: `BUG:`, `TASK:`, `BLOCKER:`, `QUESTION:`
 - Specs: `ARCH:`, `API:`, `AUTH:`, `DATA:`, `UI:`
 - Work logs: `WORK:`
+- Procedures: `PROC:`
 
 ## Session attribution
 

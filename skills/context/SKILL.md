@@ -100,7 +100,18 @@ work to the machine project. Do not migrate or rename existing records.
 4. **List open records** — Call `reqall:list_records` with the `project_id`
    and `status: "open"` to surface active issues, specs, and todos.
 
-5. **Subscribe once** — When the hook message includes a `subscribe_project`
+5. **List procedures** — A procedure (`kind: "proc"`) is how a recurring
+   action is done in this project: releasing, migrating, adding a
+   dependency. Call `reqall:list_records` with the `project_id` and
+   `kind: "proc"`, no status filter, and pass over any that are `inactive`
+   or `archived`; if `total` exceeds the page, fetch the rest with `offset`.
+   When one covers the task, call `reqall:get_record` and follow its steps.
+   If the work shows a step is wrong or missing, correct the procedure with
+   `reqall:upsert_record` (pass its `id`) before finishing. Skip this step
+   when the `kind` enum in the tool schema does not list `proc` (older
+   server).
+
+6. **Subscribe once** — When the hook message includes a `subscribe_project`
    step (OAuth sessions), call `reqall:subscribe_project` with the
    `project_id` and `subscriber` set to the `session_id` from the hook
    message. Each session keeps its own cursor; a new subscription starts at
@@ -109,20 +120,21 @@ work to the machine project. Do not migrate or rename existing records.
    key). If the tool does not exist, the server predates subscriptions —
    say nothing and continue.
 
-6. **Check impact (if relevant)** — If the task involves changing an
+7. **Check impact (if relevant)** — If the task involves changing an
    existing record or component, call `reqall:impact` with the relevant
    entity to show downstream records that may be affected. Skip this step
    for new work or simple questions.
 
-7. **Present context** — Summarize findings concisely:
+8. **Present context** — Summarize findings concisely:
    - Relevant records from search
    - Open items for this project
+   - Procedures that cover the task
    - Impact analysis results (if run)
 
    Call `reqall:get_record` for full details on any records that look
    particularly relevant.
 
-8. **Hand off to intent (if scope is agreed)** — If the task has agreed
+9. **Hand off to intent (if scope is agreed)** — If the task has agreed
    scope — a plan was accepted, or the user asked for a specific,
    non-trivial change — invoke `reqall:intend` before the first edit so the
    spec/arch record for what is to be exists and is linked. For chores,
@@ -133,6 +145,7 @@ work to the machine project. Do not migrate or rename existing records.
 - Simple question or chat (no coding task): only run step 3 (search).
 - Search returns nothing: say so and proceed — the project may be new.
 - No open records: skip step 4 output.
+- No procedures: skip step 5 output.
 
 ## Subscribed Updates
 

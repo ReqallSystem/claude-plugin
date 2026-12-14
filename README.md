@@ -159,7 +159,7 @@ not sent it.
 
 ### Skills
 
-- `/reqall:context` — Initialize project and gather relevant context before starting work
+- `/reqall:context` — Initialize project and gather relevant context before starting work, including the project's procedures (`proc` records: how a recurring action is done), which the agent follows and corrects
 - `/reqall:intend` — Record agreed intent (one spec or arch record plus links) before starting work
 - `/reqall:persist` — Classify and persist all work completed in a session, reconciling it against recorded intent
 - `reqall:document` — Document a single work item (agent-only; hidden from the `/` menu)
