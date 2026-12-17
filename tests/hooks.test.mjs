@@ -1177,9 +1177,40 @@ test('session attribution: every skill or agent that can write to Reqall documen
     ...readdirSync(join(root, 'agents')).map((f) => join('agents', f)),
   ];
   const writers = files.filter((f) => writeTools.test(readFileSync(join(root, f), 'utf-8')));
-  assert.ok(writers.length >= 7, `expected the write skills and agent, found ${writers.join(', ')}`);
+  assert.ok(writers.length >= 8, `expected the write skills and agent, found ${writers.join(', ')}`);
   for (const f of writers) {
     assert.match(readFileSync(join(root, f), 'utf-8'), /## Session attribution/, f);
+  }
+});
+
+test('check skill: user-invoked, runs check_project, asks before writing and stops on an older server', () => {
+  const skill = readFileSync(join(root, 'skills', 'check', 'SKILL.md'), 'utf-8');
+  const frontmatter = skill.split('---', 3)[1];
+  assert.match(frontmatter, /^name: check$/m);
+  assert.match(frontmatter, /^disable-model-invocation: true$/m, 'it writes on the user\'s request only');
+  for (const prefix of ['mcp__plugin_reqall_reqall__', 'mcp__Reqall__']) {
+    for (const op of ['upsert_project', 'check_project', 'search', 'get_record', 'list_links', 'upsert_record', 'upsert_link', 'delete_link']) {
+      assert.ok(frontmatter.includes(`  - ${prefix}${op}\n`), `${prefix}${op}`);
+    }
+    assert.ok(!frontmatter.includes(`${prefix}delete_record`), 'the skill never deletes a record');
+    assert.ok(!frontmatter.includes(`${prefix}sleep_apply`));
+  }
+  assert.match(skill, /`reqall:check_project` is not offered, the server is older: say so and stop/);
+  assert.match(skill, /ask once before writing/);
+  assert.match(skill, /Do not add a link to make the check pass/);
+  assert.match(skill, /Do not move private evidence into a wider audience/);
+  assert.match(skill, /`blocked_by_total`/);
+  // The evidence table must match the server's (reqall_net server/src/lib/link-rules.ts).
+  assert.match(skill, /\| `todo`, `issue` \| `resolved`/);
+  assert.match(skill, /\| `arch` \| `resolved` or `active` \|/);
+  assert.match(skill, /\| `work` \| any status \|/);
+  assert.match(skill, /\| `info`, `proc`, `test` \| any status except `inactive` \|/);
+  assert.match(skill, /\| `spec` \| never/);
+  // The sections every skill shares are the same text as in the other skills.
+  const section = (text, name) => text.split(`## ${name}\n`)[1].split('\n## ')[0];
+  const intend = readFileSync(join(root, 'skills', 'intend', 'SKILL.md'), 'utf-8');
+  for (const name of ['Session attribution', 'Project identity', 'Automatic redaction', 'Duplicate check']) {
+    assert.equal(section(skill, name), section(intend, name), name);
   }
 });
 
