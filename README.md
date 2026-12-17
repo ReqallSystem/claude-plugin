@@ -136,7 +136,7 @@ Every hook message that can lead to a write — SessionStart, the
 UserPromptSubmit intent nudge, the accepted-plan hook, the PostToolUse
 documenter nudge, PreCompact and Stop — carries the label
 `session_id="claude:<Claude Code session id>"`, and every write skill
-(context, intend, document, persist, review, triage, sleep) and the
+(context, intend, document, persist, review, check, triage, sleep) and the
 documenter agent pass it as the `session_id` argument on each write tool
 whose schema lists it (`upsert_record`, `upsert_link`, `delete_*`,
 `sleep_apply`, `merge_projects`). Slash-invoked skills such as `/reqall:sleep`
@@ -165,6 +165,7 @@ not sent it.
 - `reqall:document` — Document a single work item (agent-only; hidden from the `/` menu)
 - `/reqall:triage` — Classify incoming issues, gather structured details, and create prioritized records (user-invoked)
 - `/reqall:review` — Interactive review and triage of open records (user-invoked)
+- `/reqall:check` — Find specs with no linked implementation or test, work that implements nothing, and open specs that look finished; propose fixes the evidence supports and apply the ones the user agrees to (user-invoked; needs a server that offers `check_project`)
 - `/reqall:sleep` — Compress memory: consolidate, split, compact, skip, crosslink, and promote or discard work logs (user-invoked)
 
 Skills pre-approve the Reqall MCP tools via `allowed-tools`, so they run
