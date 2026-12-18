@@ -99,10 +99,17 @@ work to the machine project. Do not migrate or rename existing records.
 2. Evaluate whether the work is worth documenting. Skip read-only
    operations, trivial or failed commands, no-op edits, and formatting-only
    changes — output "Nothing to document." and stop.
-3. Call `reqall:search` with a short description of the work. If an
+3. Call `reqall:search` with a short description of the work. When the
+   tool schema lists them (older servers do not), pass `include_body: true`
+   with a `max_body_chars` budget so the bodies come back with the results;
+   call `reqall:get_record` only for a result with `body_truncated: true`
+   or no `body`. If an
    existing record already covers it, update that record via
    `reqall:upsert_record` (pass its id) instead of creating a duplicate.
-4. Otherwise create the record: classify kind/status (bug fix →
+4. Otherwise create the record with the `project_id` from step 1; when the
+   tool schema lists `project_name`, pass the exact project name with it
+   (on an update it only checks the record's current project; moving a
+   record needs the new `project_id`). Classify kind/status (bug fix →
    issue/resolved, new bug → issue/open, completed task → todo/resolved,
    new task → todo/open, architecture decision → arch/resolved, spec →
    spec/open, test scenario → test/open, progress on a larger task →

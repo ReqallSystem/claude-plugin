@@ -95,7 +95,10 @@ work to the machine project. Do not migrate or rename existing records.
 3. **Search for relevant context** — Call `reqall:search` with a natural
    language query derived from the user's prompt or task description. Use
    the project name as the `project_name` parameter to prioritize results
-   from the current project.
+   from the current project. When the tool schema lists them (older servers
+   do not), pass `include_body: true` with a `max_body_chars` budget so the
+   bodies come back with the results, and `status` (for example
+   `status: "open"`) when only records in one lifecycle state matter.
 
 4. **List open records** — Call `reqall:list_records` with the `project_id`
    and `status: "open"` to surface active issues, specs, and todos.
@@ -122,8 +125,11 @@ work to the machine project. Do not migrate or rename existing records.
 
 7. **Check impact (if relevant)** — If the task involves changing an
    existing record or component, call `reqall:impact` with the relevant
-   entity to show downstream records that may be affected. Skip this step
-   for new work or simple questions.
+   entity to show downstream records that may be affected. Pass
+   `direction: "semantic"` when the tool schema lists it: from a spec it
+   reaches what implements it, tests it, blocks it, is contained in it, or
+   is related to it, where the default follows outgoing links only. Skip
+   this step for new work or simple questions.
 
 8. **Present context** — Summarize findings concisely:
    - Relevant records from search
@@ -132,7 +138,8 @@ work to the machine project. Do not migrate or rename existing records.
    - Impact analysis results (if run)
 
    Call `reqall:get_record` for full details on any records that look
-   particularly relevant.
+   particularly relevant, but only when the search did not return the whole
+   body: the result has `body_truncated: true` or no `body`.
 
 9. **Hand off to intent (if scope is agreed)** — If the task has agreed
    scope — a plan was accepted, or the user asked for a specific,
@@ -165,6 +172,7 @@ pending counts; during a long task, `poll_subscriptions` again to drain more.
 ## Automatic Per-File Search
 
 The PreToolUse hook instructs Claude to call `reqall:search` with the file
-path before each Write, Edit, or NotebookEdit. This supplements the broad
+path before each Write, Edit, or NotebookEdit, with `include_body: true` and
+`max_body_chars: 2000` when the tool schema lists them. This supplements the broad
 search done here by surfacing file-specific records (specs, issues,
 decisions) at the moment of modification.

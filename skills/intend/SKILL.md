@@ -139,8 +139,11 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 
 2. **Search first** — Call `reqall:search` with a one-sentence description
    of the intended change, `project_name` set, `kind: "spec"` or `"arch"`
-   as appropriate (or omit kind). Call `reqall:get_record` on the best hit
-   if the title alone is ambiguous.
+   as appropriate (or omit kind). When the tool schema lists them (older
+   servers do not), pass `include_body: true` with a `max_body_chars`
+   budget so the bodies come back with the results. Call
+   `reqall:get_record` on the best hit if it is still ambiguous: its result
+   has `body_truncated: true` or no `body`.
 
 3. **Prefer existing over new**
    - An existing spec/arch already describes this intent → call
@@ -149,7 +152,11 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
      Stop/PreCompact hooks can still name it after compaction). Then
      **update it** via `reqall:upsert_record` (pass its `id`) only if the
      agreed scope adds something; otherwise leave it as is.
-   - No match → **create one record**:
+   - No match → **create one record**, with the `project_id` from step 1.
+     When the tool schema lists `project_name`, pass the exact project name
+     with it. On an update (`id` given) `project_name` only checks the
+     record's current project; to move a record, pass the new `project_id`
+     explicitly.
      - `kind: "spec"`, `status: "open"` for new or changed behavior.
        Title prefix by area: `SPEC:`, `API:`, `AUTH:`, `DATA:`, `UI:`.
      - `kind: "arch"`, `status: "open"` for a structural decision the work
@@ -170,7 +177,10 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    - new spec `implements` an existing arch decision
    - existing open issue/todo is `related` to the intent it motivated
    - if the task changes tracked behavior, call `reqall:impact` on the
-     existing record and link anything downstream that this work touches
+     existing record (with `direction: "semantic"` when the tool schema
+     lists it, so the traversal reaches what implements, tests, blocks, is
+     contained in, or is related to the record, not its outgoing links
+     only) and link anything downstream that this work touches
      as `related`
 
 5. **Check the link results** — every inline link reports `created`,

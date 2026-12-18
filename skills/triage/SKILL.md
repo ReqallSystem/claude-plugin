@@ -186,6 +186,10 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 
 5. **Search for duplicates** -- Call `reqall:search` with a natural
    language summary of the issue, using the `project_name` parameter.
+   When the tool schema lists them (older servers do not), pass
+   `include_body: true` with a `max_body_chars` budget so the bodies come
+   back with the results; call `reqall:get_record` only for a result with
+   `body_truncated: true` or no `body`.
    Also call `reqall:list_records` with `project_id`, `kind` matching
    the category, and `status: "open"` to scan existing open records.
 
@@ -208,7 +212,10 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    override it.
 
 7. **Create the record** -- Call `reqall:upsert_record` with:
-   - `project_id` from step 1
+   - `project_id` from step 1. When the tool schema lists `project_name`,
+     pass the exact project name with it. On an update (`id` given)
+     `project_name` only checks the record's current project; to move a
+     record, pass the new `project_id` explicitly.
    - `kind` from the Category Table
    - `status`: `open`
    - `title`: `{PREFIX} {PRIORITY}: {concise title}`

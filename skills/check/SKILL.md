@@ -152,7 +152,8 @@ Specs that are `resolved` or `active` are checked. A cancelled spec is
    `reqall:check_project` is not offered, the server is older: say so and stop.
    Do not rebuild the check from `list_records` and `list_links`.
 
-2. **Run the check** — Call `reqall:check_project` with the `project_id`. If the
+2. **Run the check** — Call `reqall:check_project` with the `project_id`, and
+   with the exact project name as `project_name` when the tool schema lists it. If the
    user named a rule (`spec_implemented`, `spec_tested`, `spec_unblocked`,
    `work_implements`, `spec_open_implemented`), pass it as `rule`. Show the
    counts per rule. Results cover only records you can read, so another reader
@@ -172,7 +173,10 @@ Specs that are `resolved` or `active` are checked. A cancelled spec is
 
 4. **Investigate each one** — Read the record (`reqall:get_record`) and its
    links (`reqall:list_links`), search the project (`reqall:search`), and look
-   at the repository: commits, pull requests, test files.
+   at the repository: commits, pull requests, test files. When the search
+   schema lists them (older servers do not), pass `include_body: true` with a
+   `max_body_chars` budget, and read a search result with `reqall:get_record`
+   only when it has `body_truncated: true` or no `body`.
 
 5. **Choose an action for each finding** — One record may need more than one.
 

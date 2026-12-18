@@ -167,6 +167,8 @@ test('pre-tool emits per-file search context from tool_input.file_path', () => {
   assert.match(ctx, /C:\/x\/y\.ts/);
   assert.match(ctx, /search/);
   assert.match(ctx, /TestProj/);
+  assert.match(ctx, /When the search schema lists them, also pass include_body=true and max_body_chars=2000/);
+  assert.match(ctx, /get_record only for a result with body_truncated=true or no body/);
 });
 
 test('pre-tool uses notebook_path when file_path absent', () => {
@@ -1546,4 +1548,25 @@ test('a refused look-alike is not counted as a write', () => {
   const stop = runHook('stop', { session_id: 'w3', stop_hook_active: false }, env);
   assert.equal(stop.decision, 'block', 'nothing was saved, so persisting is still owed');
   assert.doesNotMatch(stop.reason, /Records this session already wrote/);
+});
+
+test('newer tool arguments are documented and gated on the tool schema', () => {
+  const read = (f) => readFileSync(join(root, f), 'utf-8').replace(/\s+/g, ' ');
+  const skill = (n) => read(join('skills', n, 'SKILL.md'));
+  const searchers = [...['context', 'intend', 'document', 'persist', 'check', 'triage'].map(skill), read(join('agents', 'reqall-documenter.md'))];
+  for (const text of searchers) {
+    assert.match(text, /schema lists them \(older servers do not\), pass `include_body: true` with a `max_body_chars` budget/);
+    assert.match(text, /`body_truncated: true` or no `body`/);
+  }
+  assert.match(skill('context'), /`status` \(for example `status: "open"`\)/);
+  for (const n of ['context', 'intend']) {
+    assert.match(skill(n), /`direction: "semantic"` when the tool schema lists it/, n);
+  }
+  for (const text of [...['intend', 'document', 'persist', 'triage'].map(skill), read(join('agents', 'reqall-documenter.md'))]) {
+    assert.match(text, /[Ww]hen the tool schema lists `project_name`, pass the exact project name with it/);
+    assert.match(text, /only checks the record's current project/);
+  }
+  assert.match(skill('check'), /as `project_name` when the tool schema lists it/);
+  // The read that registers an existing spec with the intent tracker stays.
+  assert.match(skill('intend'), /required, even if step 2 already showed enough/);
 });

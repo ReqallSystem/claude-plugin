@@ -183,7 +183,10 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 
 3. **Create records** — For each non-trivial work item, call
    `reqall:upsert_record` with:
-   - `project_id` from step 1
+   - `project_id` from step 1. When the tool schema lists `project_name`,
+     pass the exact project name with it. On an update (`id` given)
+     `project_name` only checks the record's current project; to move a
+     record, pass the new `project_id` explicitly.
    - `kind` and `status` from the classification table
    - A short, descriptive `title` with the appropriate prefix
    - A `body` summarizing what was done, why, and any relevant context.
@@ -224,7 +227,11 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    - A new task is `related` to or `blocks` an existing record
    - A spec is `parent` of sub-specifications
 
-   Use `reqall:search` to find existing records worth linking to.
+   Use `reqall:search` to find existing records worth linking to. When the
+   tool schema lists them (older servers do not), pass `include_body: true`
+   with a `max_body_chars` budget so the bodies come back with the results;
+   call `reqall:get_record` only for a result with `body_truncated: true`
+   or no `body`.
 
 6. **Summarize** — Tell the user what was persisted: records
    created/updated, links established, intent fulfilled or blocked.

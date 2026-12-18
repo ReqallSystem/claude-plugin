@@ -157,6 +157,23 @@ for records this session wrote are dropped until their events have been
 delivered once. Older servers whose write schemas lack the argument are simply
 not sent it.
 
+### Newer tool arguments
+
+The skills, the documenter agent and the hook messages use these arguments
+only when the tool schema lists them, so the plugin still works against an
+older server:
+
+- `search`: `include_body: true` with a `max_body_chars` budget (2000 for the
+  per-file lookup before an edit) returns bodies with the results, and
+  `get_record` is called only for a result with `body_truncated: true` or no
+  `body`; `status` filters by lifecycle status.
+- `impact`: `direction: "semantic"` follows a spec to what implements it, tests
+  it, blocks it, is contained in it, or is related to it, where the default
+  follows outgoing links only.
+- `upsert_record` and `check_project`: `project_name` goes alongside
+  `project_id`. On an update, `project_name` only checks the record's current
+  project; moving a record needs an explicit `project_id`.
+
 ### Skills
 
 - `/reqall:context` — Initialize project and gather relevant context before starting work, including the project's procedures (`proc` records: how a recurring action is done), which the agent follows and corrects

@@ -9,6 +9,8 @@ if (filePath) {
     const name = projectName(input);
     emitContext('PreToolUse', `[reqall] Before modifying ${filePath}, call reqall:search with query="${filePath}" ` +
         `and project_name="${name}" to check for relevant records (specs, open issues, ` +
-        `architecture decisions). If results are found, consider them before proceeding.`);
+        `architecture decisions). When the search schema lists them, also pass include_body=true ` +
+        `and max_body_chars=2000, and call get_record only for a result with body_truncated=true ` +
+        `or no body. If results are found, consider them before proceeding.`);
 }
 //# sourceMappingURL=pre-tool.js.map
