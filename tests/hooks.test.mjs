@@ -1570,3 +1570,47 @@ test('newer tool arguments are documented and gated on the tool schema', () => {
   // The read that registers an existing spec with the intent tracker stays.
   assert.match(skill('intend'), /required, even if step 2 already showed enough/);
 });
+
+test('a dream record write stays in written_ids but does not cover prior code edits or enter outcomes', () => {
+  const env = W_ENV();
+  edit('w-dream', env);
+  runHook(
+    'reqall-track',
+    {
+      hook_event_name: 'PostToolUse',
+      session_id: 'w-dream',
+      tool_name: 'mcp__plugin_reqall_reqall__upsert_record',
+      tool_input: { project_id: 1, kind: 'dream', title: 'DREAM: simplify cache' },
+      tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data: { action: 'created', record: { id: 991, kind: 'dream', title: 'DREAM: simplify cache' } } }) }],
+    },
+    env,
+  );
+  const state = JSON.parse(readFileSync(join(env.CLAUDE_PLUGIN_DATA, 'state-w-dream'), 'utf8'));
+  assert.deepEqual(state.written_ids, [991]);
+  assert.equal(state.outcomes, undefined);
+  assert.equal(state.covered_until, undefined);
+  const stop = stopOf('w-dream', env);
+  assert.equal(stop.decision, 'block', 'dream writes must not mask unsaved code edits');
+  assert.doesNotMatch(stop.reason, /Records this session already wrote/);
+});
+
+test('dream skill and sleep dream review policy meet contract', () => {
+  const dream = readFileSync(join(root, 'skills', 'dream', 'SKILL.md'), 'utf-8');
+  assert.match(dream, /disable-model-invocation:\s*true/);
+  for (const prefix of ['mcp__plugin_reqall_reqall__', 'mcp__Reqall__']) {
+    for (const tool of ['dream_sample', 'get_record', 'list_links', 'upsert_record', 'upsert_link']) {
+      assert.match(dream, new RegExp(`-\\s+${prefix}${tool}\\b`), `missing ${prefix}${tool}`);
+    }
+  }
+  assert.match(dream, /body_truncated: true/);
+  assert.match(dream, /duplicate_candidate/);
+  assert.match(dream, /project\.can_write/);
+  assert.match(dream, /relationship: "related"/);
+  assert.match(dream, /older: say so and stop/);
+
+  const sleep = readFileSync(join(root, 'skills', 'sleep', 'SKILL.md'), 'utf-8');
+  assert.match(sleep, /## DREAM review policy/);
+  assert.match(sleep, /\bkeep_dream\b/);
+  assert.match(sleep, /\bdream_review\b/);
+  assert.match(sleep, /Never promote a dream to `spec`[\s\S]*or `arch` without explicit user confirmation/);
+});

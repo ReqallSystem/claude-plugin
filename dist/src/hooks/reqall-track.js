@@ -184,7 +184,9 @@ if (match) {
                     delete st.write_started[useId];
                 if (id !== undefined)
                     st.written_ids = [...new Set([...(st.written_ids ?? []), id])].slice(-200);
-                if (!isIntentKind(kind)) {
+                // Speculative dream writes do not summarize session code work: keep them in
+                // written_ids, but do not advance persisted_at/covered_until or outcomes.
+                if (!isIntentKind(kind) && kind !== 'dream') {
                     st.persisted_at = Date.now();
                     // What this write proves is persisted depends on who wrote it. The
                     // main agent writes knowing everything up to the moment it made
