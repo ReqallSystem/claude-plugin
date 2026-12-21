@@ -12,6 +12,9 @@ allowed-tools:
   - mcp__plugin_reqall_reqall__poll_subscriptions
   - mcp__plugin_reqall_reqall__list_subscriptions
   - mcp__plugin_reqall_reqall__list_links
+  - mcp__plugin_reqall_reqall__recall
+  - mcp__plugin_reqall_reqall__unfinished
+  - mcp__plugin_reqall_reqall__implications
   - mcp__Reqall__upsert_project
   - mcp__Reqall__search
   - mcp__Reqall__list_records
@@ -21,6 +24,9 @@ allowed-tools:
   - mcp__Reqall__poll_subscriptions
   - mcp__Reqall__list_subscriptions
   - mcp__Reqall__list_links
+  - mcp__Reqall__recall
+  - mcp__Reqall__unfinished
+  - mcp__Reqall__implications
 ---
 
 # Gather Context
@@ -92,16 +98,31 @@ work to the machine project. Do not migrate or rename existing records.
 2. **Ensure the project exists** — Call `reqall:upsert_project` with the
    project name. Note the returned `project_id`.
 
-3. **Search for relevant context** — Call `reqall:search` with a natural
-   language query derived from the user's prompt or task description. Use
-   the project name as the `project_name` parameter to prioritize results
-   from the current project. When the tool schema lists them (older servers
-   do not), pass `include_body: true` with a `max_body_chars` budget so the
-   bodies come back with the results, and `status` (for example
-   `status: "open"`) when only records in one lifecycle state matter.
+3. **Recall relevant context** — When the server offers `reqall:recall`,
+   call it with a natural language query derived from the user's prompt or
+   task description and the project name as `project_name`. One call returns
+   the best matches with their bodies and the records each is linked to. It
+   leaves out superseded (`archived`) and cancelled (`inactive`) records, and
+   returns nothing when nothing is relevant: say so and proceed, do not
+   retry with `search` to force a result. If the result has
+   `project.found: false`, the name matched no readable project: check the
+   name before trusting records from other projects.
 
-4. **List open records** — Call `reqall:list_records` with the `project_id`
-   and `status: "open"` to surface active issues, specs, and todos.
+   When `reqall:recall` is not offered (older server), call `reqall:search`
+   with the same query and `project_name`. When the tool schema lists them
+   (older servers do not), pass `include_body: true` with a `max_body_chars`
+   budget so the bodies come back with the results, and `status` (for
+   example `status: "open"`) when only records in one lifecycle state matter.
+
+4. **List unfinished work** — When the server offers `reqall:unfinished`,
+   call it with the `project_id`. One call returns, most pressing first:
+   records blocking other work, blocked records, open issues, todos and
+   specs, work in progress and open tests, then specs marked done that have
+   no implementation, no test or an open blocker.
+
+   When `reqall:unfinished` is not offered (older server), call
+   `reqall:list_records` with the `project_id` and `status: "open"` to
+   surface active issues, specs, and todos.
 
 5. **List procedures** — A procedure (`kind: "proc"`) is how a recurring
    action is done in this project: releasing, migrating, adding a
@@ -123,23 +144,31 @@ work to the machine project. Do not migrate or rename existing records.
    key). If the tool does not exist, the server predates subscriptions —
    say nothing and continue.
 
-7. **Check impact (if relevant)** — If the task involves changing an
-   existing record or component, call `reqall:impact` with the relevant
-   entity to show downstream records that may be affected. Pass
-   `direction: "semantic"` when the tool schema lists it: from a spec it
-   reaches what implements it, tests it, blocks it, is contained in it, or
-   is related to it, where the default follows outgoing links only. Skip
-   this step for new work or simple questions.
+7. **Check implications (if relevant)** — If the task involves changing an
+   existing record or component, find what the change touches. When the
+   server offers `reqall:implications`, call it with the record's id: it
+   returns what is `affected` (what implements it, tests it, is blocked by it
+   or is contained in it), what it is `governed_by` (what it implements,
+   tests, is blocked by or is part of), and `see_also` (records only related
+   to it).
+
+   When `reqall:implications` is not offered (older server), call
+   `reqall:impact` with the relevant entity. Pass `direction: "semantic"`
+   when the tool schema lists it: from a spec it follows what implements it,
+   tests it, is blocked by it or is contained in it, and lists records only
+   related to it one hop out without following them further, where the
+   default follows outgoing links only. Skip this step for new work or simple
+   questions.
 
 8. **Present context** — Summarize findings concisely:
-   - Relevant records from search
+   - Relevant records from recall or search
    - Open items for this project
    - Procedures that cover the task
    - Impact analysis results (if run)
 
    Call `reqall:get_record` for full details on any records that look
-   particularly relevant, but only when the search did not return the whole
-   body: the result has `body_truncated: true` or no `body`.
+   particularly relevant, but only when the whole body did not come back:
+   the result has `body_truncated: true` or no `body`.
 
 9. **Hand off to intent (if scope is agreed)** — If the task has agreed
    scope — a plan was accepted, or the user asked for a specific,
@@ -149,9 +178,9 @@ work to the machine project. Do not migrate or rename existing records.
 
 ## When to Skip Steps
 
-- Simple question or chat (no coding task): only run step 3 (search).
-- Search returns nothing: say so and proceed — the project may be new.
-- No open records: skip step 4 output.
+- Simple question or chat (no coding task): only run step 3 (recall, or search).
+- Recall or search returns nothing: say so and proceed — the project may be new.
+- Nothing unfinished: skip step 4 output.
 - No procedures: skip step 5 output.
 
 ## Subscribed Updates

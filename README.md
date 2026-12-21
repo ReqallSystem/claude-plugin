@@ -168,11 +168,29 @@ older server:
   `get_record` is called only for a result with `body_truncated: true` or no
   `body`; `status` filters by lifecycle status.
 - `impact`: `direction: "semantic"` follows a spec to what implements it, tests
-  it, blocks it, is contained in it, or is related to it, where the default
-  follows outgoing links only.
+  it, is blocked by it or is contained in it, and lists records only related
+  to it one hop out without following them further, where the default follows
+  outgoing links only.
 - `upsert_record` and `check_project`: `project_name` goes alongside
   `project_id`. On an update, `project_name` only checks the record's current
   project; moving a record needs an explicit `project_id`.
+
+### Tools that answer a whole question
+
+The `context` skill uses these when the server offers them, and falls back to
+the tools named in brackets on an older server:
+
+- `recall` (else `search`): the records relevant to the task, with their
+  bodies and the records each is linked to, in one call. Superseded and
+  cancelled records are left out, and nothing comes back when nothing is
+  relevant.
+- `unfinished` (else `list_records` with `status: "open"`): what is blocking,
+  blocked, open or unverified in the project.
+- `implications` (else `impact`): what a change to a record affects, what
+  governs it, and what is only related to it.
+
+The `intend` skill and the per-file lookup before an edit still use `search`
+and `impact`.
 
 ### Skills
 

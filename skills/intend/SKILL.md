@@ -178,10 +178,10 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    - existing open issue/todo is `related` to the intent it motivated
    - if the task changes tracked behavior, call `reqall:impact` on the
      existing record (with `direction: "semantic"` when the tool schema
-     lists it, so the traversal reaches what implements, tests, blocks, is
-     contained in, or is related to the record, not its outgoing links
-     only) and link anything downstream that this work touches
-     as `related`
+     lists it, so the traversal follows what implements it, tests it, is
+     blocked by it or is contained in it, and lists records only related
+     to it one hop out, not its outgoing links only) and link anything
+     downstream that this work touches as `related`
 
 5. **Check the link results** — every inline link reports `created`,
    `existing`, or `error`. An `error` is partial persistence: repair it

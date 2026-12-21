@@ -27,10 +27,12 @@ const subscribe = apiKey()
                 `for changes made by other sessions. `;
 emitContext('SessionStart', `[reqall] Invoke the reqall:context skill with project_name=${name}: ` +
     `(1) upsert the project using EXACTLY name="${name}", ` +
-    `(2) search reqall for context relevant to the user's task (include_body=true when the search schema lists it), ` +
-    `(3) list open records for this project, and its procedures (kind=proc) when the server offers that kind. ` +
+    `(2) recall context relevant to the user's task (recall when the server offers it; otherwise search, ` +
+    `with include_body=true when the search schema lists it), ` +
+    `(3) list unfinished work for this project (unfinished when the server offers it; otherwise open records), ` +
+    `and its procedures (kind=proc) when the server offers that kind. ` +
     subscribe +
-    `Skip impact analysis unless the task changes existing tracked work. ` +
+    `Skip the implications check unless the task changes existing tracked work. ` +
     `Reserved routing: machine-specific config/fixes -> "${machineProjectName()}", ` +
     `account-wide preferences/conventions -> ".user". session_id="${sessionId}". ` +
     attributionNote(input));
