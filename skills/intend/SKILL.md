@@ -4,19 +4,27 @@ description: Record agreed intent (a spec or arch record) and its links in Reqal
 when_to_use: After the user has agreed to an approach — a plan was accepted, or a specific change was requested — and before the first edit. Triggered by the ExitPlanMode and UserPromptSubmit hooks.
 allowed-tools:
   - mcp__plugin_reqall_reqall__upsert_project
+  - mcp__plugin_reqall_reqall__recall
   - mcp__plugin_reqall_reqall__search
   - mcp__plugin_reqall_reqall__get_record
   - mcp__plugin_reqall_reqall__list_records
+  - mcp__plugin_reqall_reqall__implications
   - mcp__plugin_reqall_reqall__impact
+  - mcp__plugin_reqall_reqall__remember
   - mcp__plugin_reqall_reqall__upsert_record
+  - mcp__plugin_reqall_reqall__reconcile
   - mcp__plugin_reqall_reqall__upsert_link
   - mcp__plugin_reqall_reqall__list_links
   - mcp__Reqall__upsert_project
+  - mcp__Reqall__recall
   - mcp__Reqall__search
   - mcp__Reqall__get_record
   - mcp__Reqall__list_records
+  - mcp__Reqall__implications
   - mcp__Reqall__impact
+  - mcp__Reqall__remember
   - mcp__Reqall__upsert_record
+  - mcp__Reqall__reconcile
   - mcp__Reqall__upsert_link
   - mcp__Reqall__list_links
 ---
@@ -47,8 +55,9 @@ spec inflation, which is worse than a missing record.
 The hook message carries a write-attribution label of the form
 `session_id="claude:<session id>"`. Pass it as the `session_id` argument on
 every Reqall write tool call whose schema lists that argument —
-`upsert_record`, `upsert_link`, `delete_record`, `delete_link`, `sleep_apply`,
-`merge_projects`, and inline `links` ride along with their `upsert_record`.
+`remember`, `reconcile`, `upsert_record`, `upsert_link`, `delete_record`,
+`delete_link`, `sleep_apply`, `merge_projects`; inline `links` ride along with
+the record write that carries them.
 Omit it when the tool schema has no `session_id` argument (older server); never
 send unsupported fields. It is correlation metadata so subscription polls can
 tell this session's writes from another session of the same account: it grants
@@ -112,7 +121,8 @@ value stored. Write records so they make sense without such values.
 
 ## Duplicate check
 
-Creating a record (`upsert_record` without `id`) never overwrites another one.
+Creating a record (`remember` or `upsert_record` without `id`) never overwrites
+another one.
 The server compares the new record with those of the same project and kind:
 
 - **Same title and body as an existing record**: that record is returned with
@@ -137,22 +147,31 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    an explicit operation argument or authoritative hook binding. Call
    `reqall:upsert_project` with that exact name to get the `project_id`.
 
-2. **Search first** — Call `reqall:search` with a one-sentence description
-   of the intended change, `project_name` set, `kind: "spec"` or `"arch"`
-   as appropriate (or omit kind). When the tool schema lists them (older
-   servers do not), pass `include_body: true` with a `max_body_chars`
-   budget so the bodies come back with the results. Call
-   `reqall:get_record` on the best hit if it is still ambiguous: its result
-   has `body_truncated: true` or no `body`.
+2. **Look for existing intent first** — When the server offers
+   `reqall:recall`, call it with a one-sentence description of the intended
+   change, `project_name` set, and `kind: "spec"` or `"arch"` as appropriate
+   (or omit kind). It returns the best matches with their bodies and links,
+   and nothing when nothing is relevant.
+
+   When `reqall:recall` is not offered (older server), call `reqall:search`
+   with the same arguments. When the tool schema lists them (older servers do
+   not), pass `include_body: true` with a `max_body_chars` budget so the
+   bodies come back with the results.
+
+   Call `reqall:get_record` on the best hit if it is still ambiguous: its
+   result has `body_truncated: true` or no `body`.
 
 3. **Prefer existing over new**
    - An existing spec/arch already describes this intent → call
      `reqall:get_record` on it (required, even if step 2 already showed
      enough: the read registers the record with the intent tracker, so the
      Stop/PreCompact hooks can still name it after compaction). Then
-     **update it** via `reqall:upsert_record` (pass its `id`) only if the
-     agreed scope adds something; otherwise leave it as is.
-   - No match → **create one record**, with the `project_id` from step 1.
+     **update it** via `reqall:remember` (or `reqall:upsert_record` on an
+     older server; pass its `id`) only if the agreed scope adds something;
+     otherwise leave it as is.
+   - No match → **create one record** with `reqall:remember` (or
+     `reqall:upsert_record` on an older server) and the `project_id` from
+     step 1.
      When the tool schema lists `project_name`, pass the exact project name
      with it. On an update (`id` given) `project_name` only checks the
      record's current project; to move a record, pass the new `project_id`
@@ -167,26 +186,30 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
        not for this session. Reference the GH issue or ticket if any.
      - `links`: pass the relationships from step 4 **inline on this same
        call** when the tool schema offers `links` — one call creates the
-       record and its edges. Fall back to `reqall:upsert_link` only when
-       the schema has no `links` field or when linking two records that
-       already exist.
+       record and its edges. `reqall:remember` also accepts the inverse
+       labels `implemented_by`, `tested_by`, `blocked_by`, `contains` and
+       `part_of`, read from the new record's side; `reqall:upsert_record`
+       takes only `implements`, `tests`, `blocks`, `parent` and `related`.
+       To link two records that already exist, use `reqall:reconcile` with
+       `links` (or `reqall:upsert_link` on an older server).
 
-4. **Link** — For each related record found in step 2 (inline via `links`
-   where possible, else `reqall:upsert_link`):
+4. **Link** — For each related record found in step 2:
    - new spec is a `parent` of, or `related` to, an existing broader spec
    - new spec `implements` an existing arch decision
    - existing open issue/todo is `related` to the intent it motivated
-   - if the task changes tracked behavior, call `reqall:impact` on the
-     existing record (with `direction: "semantic"` when the tool schema
-     lists it, so the traversal follows what implements it, tests it, is
-     blocked by it or is contained in it, and lists records only related
-     to it one hop out, not its outgoing links only) and link anything
-     downstream that this work touches as `related`
+   - if the task changes tracked behavior, call `reqall:implications` on the
+     existing record: `affected` is what implements it, tests it, is blocked
+     by it or is contained in it, and `governed_by` is what constrains it.
+     On an older server call `reqall:impact` instead (with
+     `direction: "semantic"` when the tool schema lists it, since the
+     default follows outgoing links only). Link anything downstream that
+     this work touches as `related`
 
 5. **Check the link results** — every inline link reports `created`,
    `existing`, or `error`. An `error` is partial persistence: repair it
-   with `reqall:upsert_link` between the two existing records; do not
-   re-upsert the spec without its `id`, and never create it twice. Confirm
+   with `reqall:reconcile` (or `reqall:upsert_link` on an older server)
+   between the two existing records; do not
+   save the spec again without its `id`, and never create it twice. Confirm
    with `reqall:list_links` when the result was ambiguous.
 
 6. **Report in one line** — "Intent: #<id> <kind> <title> (created|updated|
@@ -198,9 +221,10 @@ reconciliation. Nothing further is required from this skill.
 
 ## Do Not
 
-- Make a separate `upsert_link` call for a link you could have passed
-  inline on the `upsert_record` call — the second call is the one that
-  gets skipped, and an unlinked spec is invisible to `impact`.
+- Make a separate call for a link you could have passed inline on the
+  `remember` / `upsert_record` call — the second call is the one that
+  gets skipped, and an unlinked spec is invisible to
+  `implications`.
 - Create a record for work that has no agreed scope yet — ask, or wait for
   the plan to be accepted.
 - Create more than one spec/arch per task. Sub-scopes belong in the body.

@@ -56,14 +56,14 @@ and Windows.
 
 | Event | Behavior |
 |-------|----------|
-| `SessionStart` | Injects project context instructions — initialize the project, search for relevant records, list open work. Also re-fires after context compaction (`source: compact`), restoring Reqall awareness in long sessions |
+| `SessionStart` | Injects project context instructions — initialize the project, recall relevant records, list unfinished work and procedures. Also re-fires after context compaction (`source: compact`), restoring Reqall awareness in long sessions |
 | `UserPromptSubmit` | Three jobs: remembers a labelled `project_name=org/repo` selection for sessions outside a repo; a throttled nudge to run `reqall:intend` when a prompt starts a task with agreed scope (short prompts and slash commands skipped); and subscription updates — with `REQALL_API_KEY` the hook polls the server itself and injects `## Reqall updates since last turn`, otherwise it asks the model to call `poll_subscriptions` once the session has subscribed |
-| `PreToolUse` (Write/Edit/NotebookEdit) | Surfaces file-specific records (specs, issues, decisions) before a file is modified |
-| `PreToolUse` (reqall `upsert_record`) | Notes when a record write was submitted, so the Stop hook credits it only with work done before that moment. Side-effect only |
+| `PreToolUse` (Write/Edit/NotebookEdit) | Asks for a `search` on the file path, so file-specific records (specs, issues, decisions) surface before the file is modified, and for a check of what depends on a record whose subject the edit changes. Once per file and agent within `REQALL_FILE_INTERVAL_MIN` |
+| `PreToolUse` (reqall `remember` / `upsert_record`) | Notes when a record write was submitted, so the Stop hook credits it only with work done before that moment. Side-effect only |
 | `PostToolUse` + `PostToolUseFailure` (Write/Edit/NotebookEdit/Bash, async) | Marks the session as active and prompts background documentation of non-trivial work via the `reqall-documenter` agent; throttled. Bash counts only when the command can plausibly write — `git status`, `ls`, `cat`, `rg`, `gh pr view` and similar are ignored; compounds, pipes, redirects and substitutions count. Successful Git bookkeeping — a plain `git add`/`commit`/`push`/`fetch`/`pull` or `gh pr create`/`merge`, alone or chained with `&&` — is also ignored: it mutates the repo but is not work worth a record, so a commit-only follow-up turn does not reopen the persist cadence. Git global options, aliases, and any other shell syntax stay conservative, and a failed call — delivered as `PostToolUseFailure` — always counts: a rejected push may be a finding worth recording |
 | `PostToolUse` (ExitPlanMode) | An accepted plan is agreed intent: instructs `reqall:intend` to find or upsert the spec/arch record for the plan and link it before work starts |
-| `PostToolUse` (reqall `upsert_record` / `get_record` / `upsert_link` / `upsert_project` / `subscribe_project` / `poll_subscriptions`) | Session bookkeeping, side-effect only. Spec/arch records touched this session — written via `upsert_record`, consulted via `get_record` — so persist can reconcile the work against them even after compaction; every written record id, so polls can drop the session's own writes (retired once a poll has delivered them, so a later edit from another session of the same account still shows); an outcome record whose inline links `implements`/`blocks` a tracked intent marks it reconciled, as does an `upsert_link` repair (speculative `dream` writes stay in `written_ids` but do not cover prior code edits or enter `outcomes`); the project id and the model's subscription with the project it was bound under, so later prompts know what to poll and can rebind when a `project_name=` selection changes |
-| `Stop` | Blocks turn completion (loop-safe) only when work is owed to Reqall, then verifies the persist step. Tool or subagent activity blocks on the standard interval unless the tracker has seen it covered: the main agent wrote an outcome record after the last activity, or a `reqall-documenter` launched after the last activity finished cleanly (a `Documented:` line after a write, or `Nothing to document.`). A documenter still running lets the turn end and is checked at the next Stop; edits made while it ran still block, because it summarizes the session as it was at launch. Written intent with no outcome linked to it always blocks. Chat-only sessions do not block unless an idle interval is set. The block reason is one short instruction pointing at `reqall:persist`; it lists the session's intent records so persist writes the work record with an inline `implements` link to its spec, and a gap todo with an inline `blocks` link, in the same `upsert_record` call. A block is a request, not proof: nothing clears until the `stop_hook_active` pass, which clears intents that an outcome record linked, re-blocks once naming any written intent still unlinked, and otherwise leaves the owed intent on file for the next Stop |
+| `PostToolUse` (reqall `remember` / `upsert_record` / `get_record` / `reconcile` / `upsert_link` / `upsert_project` / `subscribe_project` / `poll_subscriptions`) | Session bookkeeping, side-effect only. Spec/arch records touched this session — written via `remember` or `upsert_record`, consulted via `get_record` — so persist can reconcile the work against them even after compaction; every written record id, so polls can drop the session's own writes (retired once a poll has delivered them, so a later edit from another session of the same account still shows); an outcome record whose inline links `implements`/`blocks` a tracked intent marks it reconciled, as does a link applied by `reconcile` or `upsert_link` (links are read in their stored direction, so an intent saved with `implemented_by` counts too, and a status change alone never does; speculative `dream` writes stay in `written_ids` but do not cover prior code edits or enter `outcomes`); the project id and the model's subscription with the project it was bound under, so later prompts know what to poll and can rebind when a `project_name=` selection changes |
+| `Stop` | Blocks turn completion (loop-safe) only when work is owed to Reqall, then verifies the persist step. Tool or subagent activity blocks on the standard interval unless the tracker has seen it covered: the main agent wrote an outcome record after the last activity, or a `reqall-documenter` launched after the last activity finished cleanly (a `Documented:` line after a write, or `Nothing to document.`). A documenter still running lets the turn end and is checked at the next Stop; edits made while it ran still block, because it summarizes the session as it was at launch. Written intent with no outcome linked to it always blocks. Chat-only sessions do not block unless an idle interval is set. The block reason is one short instruction pointing at `reqall:persist`; it lists the session's intent records so persist writes the work record with an inline `implements` link to its spec, and a gap todo with an inline `blocks` link, in the same call. A block is a request, not proof: nothing clears until the `stop_hook_active` pass, which clears intents that an outcome record linked, re-blocks once naming any written intent still unlinked, and otherwise leaves the owed intent on file for the next Stop |
 | `SubagentStart` (`reqall-documenter`) | Notes when a documenter was launched, so the Stop hook knows which activity its record can cover. Side-effect only |
 | `SubagentStop` (async) | Marks the session as active so subagent output (plans, findings) is persisted on the standard cadence. The `reqall-documenter` is the exception: its end is recorded for the Stop hook instead. Side-effect only: Claude Code ignores SubagentStop JSON output, so it prints nothing |
 | `PreCompact` | Persists unrecorded decisions and work before context compaction loses them; includes the session's intent records and marks them handed-off, so the later Stop asks persist to verify the reconciliation rather than repeat it |
@@ -81,7 +81,7 @@ and Windows.
 Hooks hold no OAuth token — Claude Code keeps that for the MCP connection — so
 no hook reaches the server unless `REQALL_API_KEY` is set. Verification of
 persistence is therefore observational: the `PostToolUse` tracker sees the
-model's `upsert_record` results, including per-link `created` / `existing` /
+model's `remember`, `upsert_record`, `reconcile` and `upsert_link` results, including per-link `created` / `existing` /
 `error` outcomes, and the Stop hook judges from those.
 
 ### Intent-before-work
@@ -94,9 +94,9 @@ intent → do the work → persist and reconcile**.
    specific non-trivial change — `reqall:intend` finds or creates one
    `spec` (new behavior) or `arch` (structural decision) record describing
    what is to be, and links it to related records in the same
-   `upsert_record` call (inline `links`, server 2026.9+). Chores, questions
+   call (inline `links`, server 2026.9+). Chores, questions
    and single-file fixes never get one.
-3. The `upsert_record` / `get_record` PostToolUse hook remembers those
+3. The PostToolUse tracker remembers those
    spec/arch ids — including an existing spec that `intend` selected
    without editing.
 4. At Stop / PreCompact, `reqall:persist` writes a `work` record for the
@@ -138,8 +138,8 @@ documenter nudge, PreCompact and Stop — carries the label
 `session_id="claude:<Claude Code session id>"`, and every write skill
 (context, intend, document, persist, review, check, triage, sleep, dream) and the
 documenter agent pass it as the `session_id` argument on each write tool
-whose schema lists it (`upsert_record`, `upsert_link`, `delete_*`,
-`sleep_apply`, `merge_projects`). Slash-invoked skills such as `/reqall:sleep`
+whose schema lists it (`remember`, `reconcile`, `upsert_record`,
+`upsert_link`, `delete_*`, `sleep_apply`, `merge_projects`). Slash-invoked skills such as `/reqall:sleep`
 take the label from the SessionStart message already in context.
 Servers from reqall_net migration 030 onward store it on every project event
 the call produces and return it to same-account readers on polls. The label is
@@ -175,22 +175,53 @@ older server:
   `project_id`. On an update, `project_name` only checks the record's current
   project; moving a record needs an explicit `project_id`.
 
-### Tools that answer a whole question
+### Intent tools first, primitives as fallback
 
-The `context` skill uses these when the server offers them, and falls back to
-the tools named in brackets on an older server:
+The server offers five tools that each cover a whole step in one call. The
+skills, the documenter agent and the hook messages use them when the server
+offers them, and fall back to the tools in the last column on an older server:
 
-- `recall` (else `search`): the records relevant to the task, with their
-  bodies and the records each is linked to, in one call. Superseded and
-  cancelled records are left out, and nothing comes back when nothing is
-  relevant.
-- `unfinished` (else `list_records` with `status: "open"`): what is blocking,
-  blocked, open or unverified in the project.
-- `implications` (else `impact`): what a change to a record affects, what
-  governs it, and what is only related to it.
+| Tool | What it answers or does | Used by | Falls back to |
+|------|-------------------------|---------|---------------|
+| `recall` | The records relevant to the task, with bodies and links. Superseded and cancelled records are left out, and nothing comes back when nothing is relevant | context, intend, document, persist, triage, documenter | `search` |
+| `unfinished` | What is blocking, blocked, open or unverified in the project | context, review | `list_records` with `status: "open"` |
+| `implications` | What a change to a record affects, what governs it, and what is only related to it | context, intend, review, the per-file lookup | `impact` |
+| `remember` | Creates or updates a record with its links. Also takes inverse labels (`implemented_by`, `tested_by`, `blocked_by`, `contains`, `part_of`) | context, intend, document, persist, check, review, triage, dream, documenter | `upsert_record` |
+| `reconcile` | Applies links between existing records and status changes, then returns the project's link gaps. Without either it is a read-only check | intend, document, persist, check, review, triage, documenter | `upsert_link`, `upsert_record`, `check_project` |
 
-The `intend` skill and the per-file lookup before an edit still use `search`
-and `impact`.
+The per-file lookup before an edit stays on `search`, and so does triage when
+the user gives an exact error message: a file path or identifier is a weak
+match by meaning, and `recall` returns nothing for weak matches.
+`upsert_project` is still called first, because the hooks take the project id
+for subscriptions from it.
+
+### Feature list conformance
+
+Targets version 5 of the [Reqall plugin feature list](https://github.com/ReqallSystem/plugins/blob/main/doc/FEATURES.md).
+*Yes* means the plugin does it without the user or agent having to remember;
+*Partly* means it only instructs the agent, or covers some cases.
+
+| Feature | Answer | Notes |
+|---------|--------|-------|
+| F1 Install and connect | Yes | Plugin install wires the MCP server, hooks, skills and agent; `server_url` for self-hosting |
+| F2 Sign in | Yes | Claude Code's browser OAuth; `REQALL_API_KEY` for unattended use |
+| F3 Status | No | No status command |
+| F4 Context before work | Partly | SessionStart instructs it, and again after compaction; the agent makes the calls |
+| F5 Recall before a change | Partly | PreToolUse asks before the first edit of a file; it does not hold the edit |
+| F6 Intent before work | Partly | Prompted when a plan is accepted and, throttled, on task-shaped prompts |
+| F7 Notes during work | Partly | Throttled prompt to launch the background documenter |
+| F8 Save at the end | Partly | Stop holds the turn once while work is unsaved, but the agent can still decline |
+| F9 Reconcile against intent | Partly | Stop verifies the link for each intent written this session and asks once more if it is missing; an intent still unlinked is asked for again at the next Stop, until the session ends |
+| F10 Know what is unsaved | Yes | Tracked by the hooks; at most two holds per cycle |
+| F11 Tell work from noise | Yes | Read-only commands and successful Git bookkeeping are ignored; failed commands count |
+| F12 Survive context loss | Partly | PreCompact asks for a save; the session's intents are kept on disk and named afterwards |
+| F13 Delegated agents | Partly | The documenter gets the project and label and its result is checked against the writes the tracker saw; other subagents count as work to save but get no binding |
+| F14 Updates from elsewhere | Partly | With `REQALL_API_KEY` the hook polls; with OAuth it asks the agent to |
+| F15 Triage | Yes | `/reqall:triage`. Its `ACCOUNT:`, `DOCS:`, `INTEG:` and `TRIAGE:` title prefixes are not in the feature list's vocabulary (R3) |
+| F16 Review | Yes | `/reqall:review` |
+| F17 Sleep | Yes | `/reqall:sleep`, including dream review |
+| F18 Check | Yes | `/reqall:check`; applies approved links and statuses and re-checks in one call with `reconcile` |
+| F19 Dream | Yes | `/reqall:dream` |
 
 ### Skills
 
@@ -200,7 +231,7 @@ and `impact`.
 - `reqall:document` — Document a single work item (agent-only; hidden from the `/` menu)
 - `/reqall:triage` — Classify incoming issues, gather structured details, and create prioritized records (user-invoked)
 - `/reqall:review` — Interactive review and triage of open records (user-invoked)
-- `/reqall:check` — Find specs with no linked implementation or test, work that implements nothing, and open specs that look finished; propose fixes the evidence supports and apply the ones the user agrees to (user-invoked; needs a server that offers `check_project`)
+- `/reqall:check` — Find specs with no linked implementation or test, work that implements nothing, and open specs that look finished; propose fixes the evidence supports and apply the ones the user agrees to (user-invoked; needs a server that offers `reconcile` or `check_project`)
 - `/reqall:sleep` — Compress memory: consolidate, split, compact, skip, crosslink, and review work logs and dreams (user-invoked)
 - `/reqall:dream` — Sample a diverse cross-section of project memory and generate practical improvements, counterfactuals (`DREAM:`), and speculative leaps (`WILD:`), saving them as `dream` records when writable (user-invoked; needs a server that offers `dream_sample`)
 
@@ -284,6 +315,7 @@ work to the machine project. Do not migrate or rename existing records.
 | `REQALL_URL` | `https://www.reqall.net` | Server origin used by hooks in API-key mode (the MCP connection itself uses the plugin's `server_url` setting) |
 | `REQALL_MACHINE_NAME` | short hostname | Overrides the hostname segment of the machine project — set in CI/containers with ephemeral hostnames |
 | `REQALL_INTENT_INTERVAL_MIN` | `15` | Minimum minutes between UserPromptSubmit intent nudges (0 disables throttling). The ExitPlanMode trigger is never throttled |
+| `REQALL_FILE_INTERVAL_MIN` | `30` | Minimum minutes between PreToolUse lookup prompts for the same file (0 asks on every edit; a very large value asks once per session) |
 | `REQALL_DOC_INTERVAL_MIN` | `10` | Minimum minutes between PostToolUse documentation prompts (0 disables throttling) |
 | `REQALL_PERSIST_INTERVAL_MIN` | `30` | Minimum minutes between Stop persist blocks for sessions with tool/subagent activity (0 disables throttling) |
 | `REQALL_IDLE_PERSIST_INTERVAL_MIN` | `0` | Minimum minutes between Stop persist blocks for chat-only sessions. `0` (the default) means chat-only sessions never block; set it, for example to `120`, to capture decisions made in conversation |

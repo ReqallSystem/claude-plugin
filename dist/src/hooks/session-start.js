@@ -33,6 +33,7 @@ emitContext('SessionStart', `[reqall] Invoke the reqall:context skill with proje
     `and its procedures (kind=proc) when the server offers that kind. ` +
     subscribe +
     `Skip the implications check unless the task changes existing tracked work. ` +
+    `If the Reqall tools are missing or fail, carry on with the task and tell the user that memory was not used. ` +
     `Reserved routing: machine-specific config/fixes -> "${machineProjectName()}", ` +
     `account-wide preferences/conventions -> ".user". session_id="${sessionId}". ` +
     attributionNote(input));

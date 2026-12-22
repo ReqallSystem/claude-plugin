@@ -13,17 +13,23 @@ tools:
   - Glob
   - ToolSearch
   - mcp__plugin_reqall_reqall__upsert_project
+  - mcp__plugin_reqall_reqall__recall
   - mcp__plugin_reqall_reqall__search
   - mcp__plugin_reqall_reqall__get_record
   - mcp__plugin_reqall_reqall__list_records
+  - mcp__plugin_reqall_reqall__remember
   - mcp__plugin_reqall_reqall__upsert_record
+  - mcp__plugin_reqall_reqall__reconcile
   - mcp__plugin_reqall_reqall__upsert_link
   - mcp__plugin_reqall_reqall__list_links
   - mcp__Reqall__upsert_project
+  - mcp__Reqall__recall
   - mcp__Reqall__search
   - mcp__Reqall__get_record
   - mcp__Reqall__list_records
+  - mcp__Reqall__remember
   - mcp__Reqall__upsert_record
+  - mcp__Reqall__reconcile
   - mcp__Reqall__upsert_link
   - mcp__Reqall__list_links
 ---
@@ -43,8 +49,9 @@ message names one:
 The hook message carries a write-attribution label of the form
 `session_id="claude:<session id>"`. Pass it as the `session_id` argument on
 every Reqall write tool call whose schema lists that argument —
-`upsert_record`, `upsert_link`, `delete_record`, `delete_link`, `sleep_apply`,
-`merge_projects`, and inline `links` ride along with their `upsert_record`.
+`remember`, `reconcile`, `upsert_record`, `upsert_link`, `delete_record`,
+`delete_link`, `sleep_apply`, `merge_projects`; inline `links` ride along with
+the record write that carries them.
 Omit it when the tool schema has no `session_id` argument (older server); never
 send unsupported fields. It is correlation metadata so subscription polls can
 tell this session's writes from another session of the same account: it grants
@@ -99,14 +106,19 @@ work to the machine project. Do not migrate or rename existing records.
 2. Evaluate whether the work is worth documenting. Skip read-only
    operations, trivial or failed commands, no-op edits, and formatting-only
    changes — output "Nothing to document." and stop.
-3. Call `reqall:search` with a short description of the work. When the
+3. When the server offers `reqall:recall`, call it with a short description
+   of the work and the `project_name`. It ranks work logs below decisions, so
+   to find this session's `work` record pass `kind: "work"`. When it is not
+   offered (older server), call `reqall:search`. When the
    tool schema lists them (older servers do not), pass `include_body: true`
-   with a `max_body_chars` budget so the bodies come back with the results;
-   call `reqall:get_record` only for a result with `body_truncated: true`
+   with a `max_body_chars` budget so the bodies come back with the results.
+   Call `reqall:get_record` only for a result with `body_truncated: true`
    or no `body`. If an
-   existing record already covers it, update that record via
-   `reqall:upsert_record` (pass its id) instead of creating a duplicate.
-4. Otherwise create the record with the `project_id` from step 1; when the
+   existing record already covers the work, update that record via
+   `reqall:remember` (pass its `id`) instead of creating a duplicate.
+4. Otherwise create the record with `reqall:remember` and the `project_id`
+   from step 1. When `reqall:remember` is not offered (older server), use
+   `reqall:upsert_record` for this and every other save; when the
    tool schema lists `project_name`, pass the exact project name with it
    (on an update it only checks the record's current project; moving a
    record needs the new `project_id`). Classify kind/status (bug fix →
@@ -124,7 +136,7 @@ work to the machine project. Do not migrate or rename existing records.
    Body: what was done, why, file paths, and details useful for future
    semantic search.
 5. Link related records found in step 3 — pass them as `links` on the
-   `reqall:upsert_record` call itself when the tool schema offers that
+   save itself when the tool schema offers that
    field (implements, tests, blocks, parent, related); use
    `reqall:upsert_link` only when it does not. A `work` record
    `implements` the spec/arch it progresses toward, when one exists.
@@ -138,7 +150,8 @@ work to the machine project. Do not migrate or rename existing records.
    it as saved.
 7. Check every inline link result: `created` / `existing` succeed; `error`
    means the record saved but the edge did not — repair it with
-   `reqall:upsert_link`, never by recreating the record.
+   `reqall:reconcile` (its `links` take `source_id`, `target_id` and
+   `relationship`) or `reqall:upsert_link`, never by recreating the record.
 8. End with one line per saved record in this form, so the session that
    launched you can update the record instead of writing it again:
    `Documented: #<id> <kind> "<title>" (created|updated)`. Put a note about

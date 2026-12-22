@@ -68,9 +68,9 @@ export function sessionLabel(input: HookInput): string {
 export function attributionNote(input: HookInput): string {
   return (
     `Write attribution: on every Reqall write tool call whose schema lists a session_id ` +
-    `argument (upsert_record, upsert_link, delete_record, delete_link, sleep_apply, ` +
-    `merge_projects, ...), pass session_id="${sessionLabel(input)}"; omit it when the schema ` +
-    `has no such argument. This is not the subscriber label.`
+    `argument (remember, reconcile, upsert_record, upsert_link, delete_record, delete_link, ` +
+    `sleep_apply, merge_projects, ...), pass session_id="${sessionLabel(input)}"; omit it when ` +
+    `the schema has no such argument. This is not the subscriber label.`
   );
 }
 
@@ -301,7 +301,7 @@ export function outcomeContext(st: SessionState): string {
   const list = outcomes.map((o) => `#${o.id} ${o.kind} "${o.title.replace(/"/g, "'")}"`).join('; ');
   return (
     ` Records this session already wrote: ${list}. If one of them covers the work, update it by ` +
-    `id (upsert_record with id) or leave it as it is; do NOT create a second record for the same work.`
+    `id (remember with id; upsert_record on an older server) or leave it as it is; do NOT create a second record for the same work.`
   );
 }
 
@@ -610,13 +610,13 @@ export function intentContext(intents: IntentEntry[]): string {
   if (fresh.length > 0) {
     parts.push(
       `Intent records written this session: ${fresh.map(fmtIntent).join('; ')}. ` +
-        `Reconcile the work against them: upsert one \`work\` record summarizing what was done, ` +
-        `passing its links inline on that same upsert_record call — for each intent the work ` +
+        `Reconcile the work against them: write one \`work\` record summarizing what was done ` +
+        `(remember when the server offers it, else upsert_record), passing its links inline on that same call — for each intent the work ` +
         `fulfills, links: [{target_id: <intent id>, relationship: "implements"}] and status resolved; ` +
-        `for each intent not (fully) fulfilled, upsert a todo/open describing the gap with ` +
+        `for each intent not (fully) fulfilled, write a todo/open describing the gap with ` +
         `links: [{target_id: <intent id>, relationship: "blocks"}]. Do not make a separate ` +
-        `upsert_link call for a link that can go inline. Check each link result (created/existing ` +
-        `succeed; error means partial persistence — repair with upsert_link, never recreate the record).`,
+        `call for a link that can go inline. Check each link result (created/existing ` +
+        `succeed; error means partial persistence — repair with reconcile, or upsert_link on an older server; never recreate the record).`,
     );
   }
   if (handedOff.length > 0) {
@@ -624,8 +624,8 @@ export function intentContext(intents: IntentEntry[]): string {
       `Intent records already handed to persist before compaction: ${handedOff.map(fmtIntent).join('; ')}. ` +
         `Verify their reconciliation exists (work --implements--> intent, or todo --blocks--> intent) and ` +
         `update the existing work record for this session; do NOT create a second work record or ` +
-        `duplicate todos. If a link is missing, add it inline via links on the existing record's ` +
-        `upsert_record (id + links), not a separate upsert_link call.`,
+        `duplicate todos. Add any missing link between those existing records with reconcile (links), or on an ` +
+        `older server inline via upsert_record (id + links).`,
     );
   }
   if (consulted.length > 0) {

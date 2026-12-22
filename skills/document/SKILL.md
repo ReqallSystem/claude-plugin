@@ -5,14 +5,20 @@ when_to_use: Used by the reqall-documenter background agent to incrementally per
 user-invocable: false
 allowed-tools:
   - mcp__plugin_reqall_reqall__upsert_project
+  - mcp__plugin_reqall_reqall__recall
   - mcp__plugin_reqall_reqall__search
+  - mcp__plugin_reqall_reqall__remember
   - mcp__plugin_reqall_reqall__upsert_record
+  - mcp__plugin_reqall_reqall__reconcile
   - mcp__plugin_reqall_reqall__upsert_link
   - mcp__plugin_reqall_reqall__get_record
   - mcp__plugin_reqall_reqall__list_links
   - mcp__Reqall__upsert_project
+  - mcp__Reqall__recall
   - mcp__Reqall__search
+  - mcp__Reqall__remember
   - mcp__Reqall__upsert_record
+  - mcp__Reqall__reconcile
   - mcp__Reqall__upsert_link
   - mcp__Reqall__get_record
   - mcp__Reqall__list_links
@@ -84,8 +90,9 @@ Prefix titles to aid scanning:
 The hook message carries a write-attribution label of the form
 `session_id="claude:<session id>"`. Pass it as the `session_id` argument on
 every Reqall write tool call whose schema lists that argument —
-`upsert_record`, `upsert_link`, `delete_record`, `delete_link`, `sleep_apply`,
-`merge_projects`, and inline `links` ride along with their `upsert_record`.
+`remember`, `reconcile`, `upsert_record`, `upsert_link`, `delete_record`,
+`delete_link`, `sleep_apply`, `merge_projects`; inline `links` ride along with
+the record write that carries them.
 Omit it when the tool schema has no `session_id` argument (older server); never
 send unsupported fields. It is correlation metadata so subscription polls can
 tell this session's writes from another session of the same account: it grants
@@ -149,7 +156,8 @@ value stored. Write records so they make sense without such values.
 
 ## Duplicate check
 
-Creating a record (`upsert_record` without `id`) never overwrites another one.
+Creating a record (`remember` or `upsert_record` without `id`) never overwrites
+another one.
 The server compares the new record with those of the same project and kind:
 
 - **Same title and body as an existing record**: that record is returned with
@@ -181,16 +189,22 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    Decide whether this is worth documenting. If trivial, output
    "Nothing to document." and stop.
 
-3. **Search for existing records** — Call `reqall:search` with a short
-   description of the work to find records that may already track this
-   item. When the tool schema lists them (older servers do not), pass
-   `include_body: true` with a `max_body_chars` budget so the bodies come
-   back with the results; call `reqall:get_record` only for a result with
-   `body_truncated: true` or no `body`. If an existing record covers this work, update it via
-   `reqall:upsert_record` (pass its `record_id`) rather than creating
-   a duplicate.
+3. **Look for existing records** — When the server offers `reqall:recall`,
+   call it with a short description of the work and the `project_name` to
+   find records that may already track this item. It ranks work logs below
+   decisions, so to find this session's `work` record pass `kind: "work"`.
 
-4. **Upsert the record** — Call `reqall:upsert_record` with:
+   When `reqall:recall` is not offered (older server), call `reqall:search`
+   instead. When the tool schema lists them (older servers do not), pass
+   `include_body: true` with a `max_body_chars` budget so the bodies come
+   back with the results. Either way, call `reqall:get_record` only for a
+   result with `body_truncated: true` or no `body`.
+
+   If an existing record covers this work, update it in step 4 by passing its
+   `id` rather than creating a duplicate.
+
+4. **Save the record** — Call `reqall:remember` (or `reqall:upsert_record` on
+   an older server) with:
    - `project_id` from step 1. When the tool schema lists `project_name`,
      pass the exact project name with it. On an update (`id` given)
      `project_name` only checks the record's current project; to move a
@@ -203,9 +217,10 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
      step 5, inline on this same call, so the record and its edges land
      together.
 
-5. **Upsert links** — If the search in step 3 found related records,
-   connect them — inline via `links` above, or with `reqall:upsert_link`
-   when `links` is unavailable:
+5. **Link** — If step 3 found related records, connect them inline via
+   `links` above. Between two records that already exist, or when `links` is
+   unavailable, use `reqall:reconcile` with `links` (or `reqall:upsert_link`
+   on an older server):
    - A bug fix `implements` a spec
    - A test `tests` an architecture decision
    - A new task is `related` to or `blocks` an existing record
@@ -215,8 +230,8 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 
 6. **Check results** — the record result and every inline link result
    must be `created` / `existing`. An `error` link means partial
-   persistence: repair with `reqall:upsert_link` between the existing
-   records; never recreate the record. Confirm with `reqall:list_links`
+   persistence: repair with `reqall:reconcile` (or `reqall:upsert_link` on
+   an older server) between the existing records; never recreate the record. Confirm with `reqall:list_links`
    when a result was ambiguous.
 
 7. **Summarize** — Output a one-line summary of what was documented,

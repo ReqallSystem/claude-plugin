@@ -7,11 +7,13 @@ allowed-tools:
   - mcp__plugin_reqall_reqall__dream_sample
   - mcp__plugin_reqall_reqall__get_record
   - mcp__plugin_reqall_reqall__list_links
+  - mcp__plugin_reqall_reqall__remember
   - mcp__plugin_reqall_reqall__upsert_record
   - mcp__plugin_reqall_reqall__upsert_link
   - mcp__Reqall__dream_sample
   - mcp__Reqall__get_record
   - mcp__Reqall__list_links
+  - mcp__Reqall__remember
   - mcp__Reqall__upsert_record
   - mcp__Reqall__upsert_link
 ---
@@ -28,8 +30,8 @@ normal search, recall, and listing by default) and later reviewed in SLEEP.
 The SessionStart hook message carries a write-attribution label of the form
 `session_id="claude:<session id>"`. Pass it as the `session_id` argument on
 every Reqall write tool call whose schema lists that argument —
-`upsert_record`, `upsert_link`, and inline `links` ride along with their
-`upsert_record`. Omit it when the tool schema has no `session_id` argument
+`remember`, `upsert_record`, `upsert_link`; inline `links` ride along with the
+record write that carries them. Omit it when the tool schema has no `session_id` argument
 (older server); never send unsupported fields. It is correlation metadata only:
 it grants nothing, proves nothing, and is not the subscription `subscriber`
 label.
@@ -110,7 +112,7 @@ record is expected: do not resend or reword the record to get the value stored.
 
 5. **Save or display** — Check `project.can_write`:
    - If `project.can_write` is `true`: auto-save each dream via
-     `reqall:upsert_record` with `project_id: project.id` (when the tool schema
+     `reqall:remember` (or `reqall:upsert_record` on an older server) with `project_id: project.id` (when the tool schema
      lists `project_name`, pass the exact project name with it; on updates
      `project_name` only checks the record's current project), `kind: "dream"`,
      `status: "open"`, `title` (`DREAM: ...` or `WILD: ...`), a concise
@@ -119,7 +121,7 @@ record is expected: do not resend or reword the record to get the value stored.
      `relationship: "related"` to each inspiring record with `linkable: true`
      (cite any non-linkable inspirations in the body text instead), and
      `session_id` when the schema lists it.
-   - **Duplicate handling for dreams:** if `upsert_record` returns
+   - **Duplicate handling for dreams:** if the save returns
      `action: "deduplicated"`, treat it as already saved. If it fails with code
      `duplicate_candidate`, **skip saving that dream** (do **not** pass
      `allow_duplicate: true` and do not overwrite the existing dream) and note
@@ -128,7 +130,7 @@ record is expected: do not resend or reword the record to get the value stored.
      `existing`, or `error`. Repair an `error` with `reqall:upsert_link` (never
      by creating the record again) and report any unresolved error.
    - If `project.can_write` is `false`: present the dreams directly in your
-     reply without calling `upsert_record` and note that the project is
+     reply without saving them and note that the project is
      read-only (or writes are disabled).
 
 6. **Report** — Summarize sampled counts (by `sample_reason`, seed prompt if

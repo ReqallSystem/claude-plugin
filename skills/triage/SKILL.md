@@ -5,15 +5,21 @@ disable-model-invocation: true
 argument-hint: "[issue description]"
 allowed-tools:
   - mcp__plugin_reqall_reqall__upsert_project
+  - mcp__plugin_reqall_reqall__recall
   - mcp__plugin_reqall_reqall__search
   - mcp__plugin_reqall_reqall__list_records
+  - mcp__plugin_reqall_reqall__remember
   - mcp__plugin_reqall_reqall__upsert_record
+  - mcp__plugin_reqall_reqall__reconcile
   - mcp__plugin_reqall_reqall__upsert_link
   - mcp__plugin_reqall_reqall__get_record
   - mcp__Reqall__upsert_project
+  - mcp__Reqall__recall
   - mcp__Reqall__search
   - mcp__Reqall__list_records
+  - mcp__Reqall__remember
   - mcp__Reqall__upsert_record
+  - mcp__Reqall__reconcile
   - mcp__Reqall__upsert_link
   - mcp__Reqall__get_record
 ---
@@ -49,8 +55,9 @@ Reqall record with priority.
 The hook message carries a write-attribution label of the form
 `session_id="claude:<session id>"`. Pass it as the `session_id` argument on
 every Reqall write tool call whose schema lists that argument —
-`upsert_record`, `upsert_link`, `delete_record`, `delete_link`, `sleep_apply`,
-`merge_projects`, and inline `links` ride along with their `upsert_record`.
+`remember`, `reconcile`, `upsert_record`, `upsert_link`, `delete_record`,
+`delete_link`, `sleep_apply`, `merge_projects`; inline `links` ride along with
+the record write that carries them.
 Omit it when the tool schema has no `session_id` argument (older server); never
 send unsupported fields. It is correlation metadata so subscription polls can
 tell this session's writes from another session of the same account: it grants
@@ -114,7 +121,8 @@ value stored. Write records so they make sense without such values.
 
 ## Duplicate check
 
-Creating a record (`upsert_record` without `id`) never overwrites another one.
+Creating a record (`remember` or `upsert_record` without `id`) never overwrites
+another one.
 The server compares the new record with those of the same project and kind:
 
 - **Same title and body as an existing record**: that record is returned with
@@ -184,9 +192,13 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    - Error messages or unexpected responses
    - Code snippet or configuration (if relevant)
 
-5. **Search for duplicates** -- Call `reqall:search` with a natural
-   language summary of the issue, using the `project_name` parameter.
-   When the tool schema lists them (older servers do not), pass
+5. **Search for duplicates** -- When the server offers `reqall:recall`, call
+   it with a natural language summary of the issue and the `project_name`.
+   It finds fixed issues as well as open ones, and returns nothing when
+   nothing is relevant. When the user gave an exact error message, file path
+   or identifier, or `reqall:recall` is not offered (older server), call
+   `reqall:search` with it (or with the summary), using the `project_name`
+   parameter. When the tool schema lists them (older servers do not), pass
    `include_body: true` with a `max_body_chars` budget so the bodies come
    back with the results; call `reqall:get_record` only for a result with
    `body_truncated: true` or no `body`.
@@ -197,7 +209,8 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    - Show them to the user with title and body summary
    - Ask: "Is this the same issue, related, or a new issue?"
    - If duplicate: update the existing record with new details via
-     `reqall:upsert_record` (pass its `id`), add a note about the
+     `reqall:remember` (or `reqall:upsert_record` on an older server; pass
+     its `id`), add a note about the
      additional report, and stop
    - If related: proceed to create a new record and link it in step 8
 
@@ -211,7 +224,8 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    Present the proposed priority to the user and let them confirm or
    override it.
 
-7. **Create the record** -- Call `reqall:upsert_record` with:
+7. **Create the record** -- Call `reqall:remember` (or
+   `reqall:upsert_record` on an older server) with:
    - `project_id` from step 1. When the tool schema lists `project_name`,
      pass the exact project name with it. On an update (`id` given)
      `project_name` only checks the record's current project; to move a
@@ -229,11 +243,12 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
      - **Reporter context:** any relevant user/session context
 
 8. **Link** -- If step 5 found related (non-duplicate) records, pass them
-   as inline `links` on the `reqall:upsert_record` call in step 7 (one call
-   creates the record and its edges); use `reqall:upsert_link` only when the
-   schema has no `links` field. Check every link result: `created` /
+   as inline `links` on the call in step 7 (one call creates the record and
+   its edges); use `reqall:upsert_link` only when the schema has no `links`
+   field. Check every link result: `created` /
    `existing` succeed, `error` means the record saved but the edge did not
-   -- repair with `reqall:upsert_link`, never recreate the record.
+   -- repair with `reqall:reconcile` (or `reqall:upsert_link` on an older
+   server), never recreate the record.
    - Bug that may be caused by an arch decision: `related`
    - Feature request that extends an existing spec: `related`
    - Bug that blocks a todo: `blocks`

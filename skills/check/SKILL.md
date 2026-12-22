@@ -10,7 +10,9 @@ allowed-tools:
   - mcp__plugin_reqall_reqall__get_record
   - mcp__plugin_reqall_reqall__list_records
   - mcp__plugin_reqall_reqall__list_links
+  - mcp__plugin_reqall_reqall__remember
   - mcp__plugin_reqall_reqall__upsert_record
+  - mcp__plugin_reqall_reqall__reconcile
   - mcp__plugin_reqall_reqall__upsert_link
   - mcp__plugin_reqall_reqall__delete_link
   - mcp__Reqall__upsert_project
@@ -19,15 +21,17 @@ allowed-tools:
   - mcp__Reqall__get_record
   - mcp__Reqall__list_records
   - mcp__Reqall__list_links
+  - mcp__Reqall__remember
   - mcp__Reqall__upsert_record
+  - mcp__Reqall__reconcile
   - mcp__Reqall__upsert_link
   - mcp__Reqall__delete_link
 ---
 
 # Check Links
 
-Are this project's specs, work and tests connected? `reqall:check_project`
-reports the gaps. This skill decides what each one means and, with the user's
+Are this project's specs, work and tests connected? `reqall:reconcile` (or
+`reqall:check_project` on a server without it) reports the gaps. This skill decides what each one means and, with the user's
 agreement, fixes what the evidence supports.
 
 `review` walks through open records. `check` looks at links.
@@ -41,8 +45,9 @@ the implementation is correct or complete, or that a test was run and passed.
 The hook message carries a write-attribution label of the form
 `session_id="claude:<session id>"`. Pass it as the `session_id` argument on
 every Reqall write tool call whose schema lists that argument —
-`upsert_record`, `upsert_link`, `delete_record`, `delete_link`, `sleep_apply`,
-`merge_projects`, and inline `links` ride along with their `upsert_record`.
+`remember`, `reconcile`, `upsert_record`, `upsert_link`, `delete_record`,
+`delete_link`, `sleep_apply`, `merge_projects`; inline `links` ride along with
+the record write that carries them.
 Omit it when the tool schema has no `session_id` argument (older server); never
 send unsupported fields. It is correlation metadata so subscription polls can
 tell this session's writes from another session of the same account: it grants
@@ -106,7 +111,8 @@ value stored. Write records so they make sense without such values.
 
 ## Duplicate check
 
-Creating a record (`upsert_record` without `id`) never overwrites another one.
+Creating a record (`remember` or `upsert_record` without `id`) never overwrites
+another one.
 The server compares the new record with those of the same project and kind:
 
 - **Same title and body as an existing record**: that record is returned with
@@ -127,7 +133,7 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 
 ## What counts as evidence
 
-`check_project` counts an `implements` or `tests` link into a spec only when
+The check counts an `implements` or `tests` link into a spec only when
 the record it comes from is evidence:
 
 | Kind | Counts when |
@@ -149,11 +155,14 @@ Specs that are `resolved` or `active` are checked. A cancelled spec is
 1. **Identify the project** — Use the Project identity policy above, preserving
    an explicit operation argument or authoritative hook binding. Call
    `reqall:upsert_project` with that exact name to get the `project_id`. If
-   `reqall:check_project` is not offered, the server is older: say so and stop.
+   neither `reqall:reconcile` nor `reqall:check_project` is offered, the server
+   is older: say so and stop.
    Do not rebuild the check from `list_records` and `list_links`.
 
-2. **Run the check** — Call `reqall:check_project` with the `project_id`, and
-   with the exact project name as `project_name` when the tool schema lists it. If the
+2. **Run the check** — Call `reqall:reconcile` with the `project_id` and
+   **without** `links` or `status_updates`: that is a read-only audit. When it is
+   not offered, call `reqall:check_project`, which returns the same rules. Pass
+   the exact project name as `project_name` when the tool schema lists it. If the
    user named a rule (`spec_implemented`, `spec_tested`, `spec_unblocked`,
    `work_implements`, `spec_open_implemented`), pass it as `rule`. Show the
    counts per rule. Results cover only records you can read, so another reader
@@ -196,17 +205,30 @@ Specs that are `resolved` or `active` are checked. A cancelled spec is
    Apply only what the user agrees to. A declined proposal is left alone and
    reported as declined.
 
-7. **Write, then check every result** — `reqall:upsert_record` with inline
-   `links` for a new record; `reqall:upsert_link` between two records that
-   already exist; `reqall:delete_link` only for a `blocks` link the user agreed
-   to replace. A create can come back as a duplicate candidate (see Duplicate
-   check), and a saved record can have a failed link: every inline link reports
-   `created`, `existing` or `error`. Repair an `error` with `reqall:upsert_link`,
-   never by creating the record again. Fix or report each one; never assume.
+7. **Write, then check every result** — In this order, so that the last call
+   sees every change:
+   1. New records, and changes to a title, body or kind: `reqall:remember` (or
+      `reqall:upsert_record`) with inline `links`. A create can come back as a
+      duplicate candidate (see Duplicate check).
+   2. A `blocks` link the user agreed to replace: put its `related` replacement
+      in place first, then `reqall:delete_link`. Nothing else is deleted.
+   3. Links between existing records and status changes: one
+      `reqall:reconcile` with the approved `links` and `status_updates` (at most
+      20 of each; send more in a further call). It applies them and runs the
+      check again. On an older server use `reqall:upsert_link` and
+      `reqall:upsert_record`.
 
-8. **Run `reqall:check_project` again** — Report before and after per rule,
-   naming every link added, every record created or changed, and everything
-   that was declined, skipped as tracked, or failed.
+   Every link reports `created`, `existing` or `error`, and every status update
+   `updated`, `unchanged` or `error`. A saved record, or a batch that returned
+   normally, can still hold a failed one. Repair a failed link with
+   `reqall:reconcile` (or `reqall:upsert_link`), never by creating the record
+   again. Fix or report each one; never assume.
+
+8. **Compare before and after** — Take the "after" counts from the last
+   `reqall:reconcile` call. If anything was written after it, or it was not
+   offered, run the check from step 2 again, with the same `rule` if one was
+   named. Report per rule, naming every link added, every record created or
+   changed, and everything that was declined, skipped as tracked, or failed.
 
 ## Guardrails
 

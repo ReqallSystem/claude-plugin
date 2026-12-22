@@ -35,7 +35,7 @@
         ]
       },
       {
-        "matcher": "mcp__plugin_reqall_reqall__upsert_record|mcp__Reqall__upsert_record",
+        "matcher": "mcp__plugin_reqall_reqall__(remember|upsert_record)|mcp__Reqall__(remember|upsert_record)",
         "hooks": [
           {
             "type": "command",
@@ -82,7 +82,7 @@
         ]
       },
       {
-        "matcher": "mcp__plugin_reqall_reqall__(upsert_record|get_record|upsert_link|upsert_project|subscribe_project|poll_subscriptions)|mcp__Reqall__(upsert_record|get_record|upsert_link|upsert_project|subscribe_project|poll_subscriptions)",
+        "matcher": "mcp__plugin_reqall_reqall__(remember|upsert_record|get_record|reconcile|upsert_link|upsert_project|subscribe_project|poll_subscriptions)|mcp__Reqall__(remember|upsert_record|get_record|reconcile|upsert_link|upsert_project|subscribe_project|poll_subscriptions)",
         "hooks": [
           {
             "type": "command",

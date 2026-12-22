@@ -11,6 +11,8 @@ allowed-tools:
   - mcp__plugin_reqall_reqall__subscribe_project
   - mcp__plugin_reqall_reqall__poll_subscriptions
   - mcp__plugin_reqall_reqall__list_subscriptions
+  - mcp__plugin_reqall_reqall__remember
+  - mcp__plugin_reqall_reqall__upsert_record
   - mcp__plugin_reqall_reqall__list_links
   - mcp__plugin_reqall_reqall__recall
   - mcp__plugin_reqall_reqall__unfinished
@@ -23,6 +25,8 @@ allowed-tools:
   - mcp__Reqall__subscribe_project
   - mcp__Reqall__poll_subscriptions
   - mcp__Reqall__list_subscriptions
+  - mcp__Reqall__remember
+  - mcp__Reqall__upsert_record
   - mcp__Reqall__list_links
   - mcp__Reqall__recall
   - mcp__Reqall__unfinished
@@ -38,8 +42,9 @@ Load project context from Reqall before starting work.
 The hook message carries a write-attribution label of the form
 `session_id="claude:<session id>"`. Pass it as the `session_id` argument on
 every Reqall write tool call whose schema lists that argument —
-`upsert_record`, `upsert_link`, `delete_record`, `delete_link`, `sleep_apply`,
-`merge_projects`, and inline `links` ride along with their `upsert_record`.
+`remember`, `reconcile`, `upsert_record`, `upsert_link`, `delete_record`,
+`delete_link`, `sleep_apply`, `merge_projects`; inline `links` ride along with
+the record write that carries them.
 Omit it when the tool schema has no `session_id` argument (older server); never
 send unsupported fields. It is correlation metadata so subscription polls can
 tell this session's writes from another session of the same account: it grants
@@ -131,7 +136,8 @@ work to the machine project. Do not migrate or rename existing records.
    or `archived`; if `total` exceeds the page, fetch the rest with `offset`.
    When one covers the task, call `reqall:get_record` and follow its steps.
    If the work shows a step is wrong or missing, correct the procedure with
-   `reqall:upsert_record` (pass its `id`) before finishing. Skip this step
+   `reqall:remember` (or `reqall:upsert_record` on an older server; pass its
+   `id`) before finishing. Skip this step
    when the `kind` enum in the tool schema does not list `proc` (older
    server).
 
@@ -176,6 +182,12 @@ work to the machine project. Do not migrate or rename existing records.
    spec/arch record for what is to be exists and is linked. For chores,
    questions, and single-file fixes, skip this.
 
+## When Reqall Is Unavailable
+
+If the Reqall tools are missing or a call fails, carry on with the task and
+tell the user that memory was not used. Do not retry in a loop, and do not
+describe the project's memory as if it had been read.
+
 ## When to Skip Steps
 
 - Simple question or chat (no coding task): only run step 3 (recall, or search).
@@ -201,7 +213,10 @@ pending counts; during a long task, `poll_subscriptions` again to drain more.
 ## Automatic Per-File Search
 
 The PreToolUse hook instructs Claude to call `reqall:search` with the file
-path before each Write, Edit, or NotebookEdit, with `include_body: true` and
-`max_body_chars: 2000` when the tool schema lists them. This supplements the broad
+path before a Write, Edit, or NotebookEdit (once per file within
+`REQALL_FILE_INTERVAL_MIN`), with `include_body: true` and
+`max_body_chars: 2000` when the tool schema lists them. Use `search` there even
+when `recall` is offered: a file path or exact identifier is a weak match by
+meaning, and `recall` returns nothing for weak matches. This supplements the broad
 search done here by surfacing file-specific records (specs, issues,
 decisions) at the moment of modification.

@@ -12,9 +12,9 @@ if (input.tool_name === 'ExitPlanMode') {
     const name = projectName(input);
     emitContext('PostToolUse', `[reqall] A plan was just accepted — that is agreed intent. Before starting the work, ` +
         `invoke the reqall:intend skill with project_name="${name}": search for an existing ` +
-        `spec/arch that covers the plan and update/link it, otherwise upsert ONE record ` +
+        `spec/arch that covers the plan and update/link it, otherwise write ONE record ` +
         `(kind spec for new behavior, arch for a structural decision) whose body is the plan ` +
-        `summary, then link it to the related records found. Then proceed with the plan. ` +
+        `summary, with links to the related records found inline on that same call. Then proceed with the plan. ` +
         attributionNote(input));
 }
 //# sourceMappingURL=plan-accepted.js.map

@@ -108,9 +108,9 @@ else {
             const persisted = (st.persisted_at ?? 0) >= st.block_at;
             block(`[reqall] Persist ran but no outcome record links to ${uncovered.map(fmtIntent).join('; ')}. ` +
                 (persisted
-                    ? `Add the link inline via upsert_record on the existing work/todo record (id + links: ` +
-                        `[{target_id: <intent id>, relationship: "implements" | "blocks"}]). `
-                    : `Upsert the session's work record with links: [{target_id: <intent id>, relationship: "implements"}], ` +
+                    ? `Link the existing work/todo record to it: reconcile with links: [{source_id: <record id>, target_id: ` +
+                        `<intent id>, relationship: "implements" | "blocks"}], or on an older server upsert_record (id + links). `
+                    : `Write the session's work record (remember, else upsert_record) with links: [{target_id: <intent id>, relationship: "implements"}], ` +
                         `or a todo/open gap with relationship "blocks". `) +
                 `If genuinely nothing was done toward this intent, say so and finish.`);
         }

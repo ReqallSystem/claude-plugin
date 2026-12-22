@@ -4,17 +4,23 @@ description: Classify and persist all work completed in this session to Reqall
 when_to_use: At the end of a work session or before context compaction — triggered automatically by the Stop and PreCompact hooks
 allowed-tools:
   - mcp__plugin_reqall_reqall__upsert_project
+  - mcp__plugin_reqall_reqall__recall
   - mcp__plugin_reqall_reqall__search
   - mcp__plugin_reqall_reqall__list_records
   - mcp__plugin_reqall_reqall__get_record
+  - mcp__plugin_reqall_reqall__remember
   - mcp__plugin_reqall_reqall__upsert_record
+  - mcp__plugin_reqall_reqall__reconcile
   - mcp__plugin_reqall_reqall__upsert_link
   - mcp__plugin_reqall_reqall__list_links
   - mcp__Reqall__upsert_project
+  - mcp__Reqall__recall
   - mcp__Reqall__search
   - mcp__Reqall__list_records
   - mcp__Reqall__get_record
+  - mcp__Reqall__remember
   - mcp__Reqall__upsert_record
+  - mcp__Reqall__reconcile
   - mcp__Reqall__upsert_link
   - mcp__Reqall__list_links
 ---
@@ -68,8 +74,9 @@ Prefix titles to aid scanning:
 The hook message carries a write-attribution label of the form
 `session_id="claude:<session id>"`. Pass it as the `session_id` argument on
 every Reqall write tool call whose schema lists that argument —
-`upsert_record`, `upsert_link`, `delete_record`, `delete_link`, `sleep_apply`,
-`merge_projects`, and inline `links` ride along with their `upsert_record`.
+`remember`, `reconcile`, `upsert_record`, `upsert_link`, `delete_record`,
+`delete_link`, `sleep_apply`, `merge_projects`; inline `links` ride along with
+the record write that carries them.
 Omit it when the tool schema has no `session_id` argument (older server); never
 send unsupported fields. It is correlation metadata so subscription polls can
 tell this session's writes from another session of the same account: it grants
@@ -133,7 +140,8 @@ value stored. Write records so they make sense without such values.
 
 ## Duplicate check
 
-Creating a record (`upsert_record` without `id`) never overwrites another one.
+Creating a record (`remember` or `upsert_record` without `id`) never overwrites
+another one.
 The server compares the new record with those of the same project and kind:
 
 - **Same title and body as an existing record**: that record is returned with
@@ -182,7 +190,7 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    (todo/open).
 
 3. **Create records** — For each non-trivial work item, call
-   `reqall:upsert_record` with:
+   `reqall:remember` (or `reqall:upsert_record` on an older server) with:
    - `project_id` from step 1. When the tool schema lists `project_name`,
      pass the exact project name with it. On an update (`id` given)
      `project_name` only checks the record's current project; to move a
@@ -195,9 +203,8 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
      from steps 4 and 5, inline — e.g. the `work` record with
      `{target_id: <spec>, relationship: "implements"}`, a gap `todo` with
      `{target_id: <spec>, relationship: "blocks"}`. One call, no separate
-     `upsert_link` to forget. Each inline link succeeds or fails on its own
-     and the result lists which; use `reqall:upsert_link` only between two
-     records that already exist or when `links` is unavailable.
+     link call to forget. Each inline link succeeds or fails on its own
+     and the result lists which.
 
 4. **Reconcile intent** — The hook message may list "Intent records
    written this session" (spec/arch records created by `reqall:intend` or
@@ -208,8 +215,8 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
      mark a spec resolved as a substitute for the `implements` link — the
      Stop hook verifies the link, not the status.
    - **Fulfilled** by the session's work → the `work` record `implements`
-     the intent record (inline `links` on its upsert, or
-     `reqall:upsert_link`), and set the `work` record `status: "resolved"`.
+     the intent record (inline `links` on its own write, or
+     `reqall:reconcile` when both records already exist), and set the `work` record `status: "resolved"`.
      Leave the spec itself `open` unless the user treats specs as tickets
      to close.
    - **Partly or not fulfilled** → create a `todo`/`open` naming the gap
@@ -219,16 +226,29 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
      intent record's body to the approach actually taken, and note the
      change in the `work` record. Do not leave a stale spec behind.
 
+   When links are missing between records that already exist, or statuses
+   need to change, and the server offers `reqall:reconcile`, make **one**
+   call with the `project_id`, the `links`
+   (`{source_id, target_id, relationship}`) and the `status_updates`
+   (`{id, status}`), at most 20 of each. It applies them and returns the
+   project's link gaps as they stand afterwards. Read every entry of
+   `links_applied` and `status_updates_applied`: each can fail on its own.
+   Status updates reach only records in that project. Act on a gap only when
+   it concerns this session's records; the rest is for `/reqall:check`.
+   On an older server use `reqall:upsert_link` and `reqall:upsert_record`.
+
 5. **Create links** — For each other meaningful relationship between
-   records: inline via `links` on the record's own upsert, or
-   `reqall:upsert_link` between two records that already exist:
+   records: inline via `links` on the record's own write, or in the
+   `reqall:reconcile` call above (`reqall:upsert_link` on an older server)
+   between two records that already exist:
    - A bug fix `implements` a spec
    - A test `tests` an architecture decision
    - A new task is `related` to or `blocks` an existing record
    - A spec is `parent` of sub-specifications
 
-   Use `reqall:search` to find existing records worth linking to. When the
-   tool schema lists them (older servers do not), pass `include_body: true`
+   Use `reqall:recall` to find existing records worth linking to; it returns
+   their bodies and current links. When it is not offered (older server), use
+   `reqall:search`. When the tool schema lists them (older servers do not), pass `include_body: true`
    with a `max_body_chars` budget so the bodies come back with the results;
    call `reqall:get_record` only for a result with `body_truncated: true`
    or no `body`.
@@ -238,7 +258,7 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 
 7. **Verify** — Call `reqall:list_records` with the `project_id` to
    review the records just created or updated, and `reqall:list_links` on
-   the work record when any inline link result was not `created` /
+   the work record when any link result was not `created` /
    `existing`. Cross-check against the work items identified in step 2. If
    anything was missed, create it now. The Stop hook re-blocks once when an
    intent record it tracked has no `implements` / `blocks` link from an
@@ -246,17 +266,22 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 
 ## Inline links and verification
 
-Pass `links` on `upsert_record` (at most 20). Each entry names `target_id`,
+Pass `links` on `remember` or `upsert_record` (at most 20). Each entry names `target_id`,
 `relationship`, and, when it matters, `target_table` (`records` or `projects`)
 and `direction` (`outgoing`: this record → target, the default; `incoming`:
 target → this record). Use `implements` for outcome → intent, `tests` for
 evidence → subject, `blocks` for blocker → blocked item, and `parent` /
-`related` only when justified.
+`related` only when justified. `remember` and `reconcile` also accept the
+inverse labels `implemented_by`, `tested_by`, `blocked_by`, `contains` and
+`part_of`; an inverse label already sets the direction, so leave `direction`
+out. The result reports the link as stored: `implemented_by` comes back as
+`implements` with `direction: "incoming"`.
 
 Check the record result **and every per-link result**: `action: created` or
 `existing` succeeds; `error`, a missing entry, or a count mismatch is partial
 persistence even though the record saved. Repair a missing link with
-`reqall:upsert_link` (reverse the endpoints for an incoming link) — never
+`reqall:reconcile`, or `reqall:upsert_link` on an older server (reverse the
+endpoints for an incoming link) — never
 recreate a record that already saved. When in doubt, read back the record
 with `reqall:get_record` and its edges with `reqall:list_links` before
 reporting success. Report remaining failures rather than treating a

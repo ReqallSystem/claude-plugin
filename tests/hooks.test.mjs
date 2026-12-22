@@ -161,7 +161,7 @@ test('pre-tool emits per-file search context from tool_input.file_path', () => {
     hook_event_name: 'PreToolUse',
     tool_name: 'Write',
     tool_input: { file_path: 'C:/x/y.ts' },
-  });
+  }, { CLAUDE_PLUGIN_DATA: dataDir() });
   assert.equal(out.hookSpecificOutput.hookEventName, 'PreToolUse');
   const ctx = out.hookSpecificOutput.additionalContext;
   assert.match(ctx, /C:\/x\/y\.ts/);
@@ -175,8 +175,25 @@ test('pre-tool uses notebook_path when file_path absent', () => {
   const out = runHook('pre-tool', {
     tool_name: 'NotebookEdit',
     tool_input: { notebook_path: '/n/b.ipynb' },
-  });
+  }, { CLAUDE_PLUGIN_DATA: dataDir() });
   assert.match(out.hookSpecificOutput.additionalContext, /\/n\/b\.ipynb/);
+});
+
+test('pre-tool stays on search, points at implications, and asks once per file, agent and session', () => {
+  const env = { CLAUDE_PLUGIN_DATA: dataDir() };
+  const ask = (file, extra = {}, e = env) =>
+    runHook('pre-tool', { session_id: 'f1', tool_name: 'Edit', tool_input: { file_path: file }, ...extra }, e);
+  const ctx = ask('/a.ts').hookSpecificOutput.additionalContext;
+  assert.match(ctx, /call reqall:search with query="\/a\.ts"/, 'recall drops file paths as weak matches');
+  assert.doesNotMatch(ctx, /recall/);
+  assert.match(ctx, /call implications on it first \(impact with direction="semantic" on an older server\)/);
+  assert.equal(ask('/a.ts'), null, 'a second edit of the same file is not interrupted');
+  assert.ok(ask('/b.ts'), 'another file is asked about');
+  assert.ok(ask('/a.ts', { agent_id: 'sub-1' }), 'a subagent has not seen the first answer');
+  assert.ok(ask('/a.ts', { session_id: 'f2' }), 'nor has another session');
+  assert.ok(ask('/a.ts', {}, { ...env, REQALL_FILE_INTERVAL_MIN: '0' }), '0 asks on every edit');
+  runHook('session-end', { session_id: 'f1' }, env);
+  assert.deepEqual(readdirSync(env.CLAUDE_PLUGIN_DATA).filter((f) => f.endsWith('-f1')), [], 'cleaned up with the session');
 });
 
 test('pre-tool is silent when no path in tool_input', () => {
@@ -396,7 +413,7 @@ test('stop re-blocks once when persist ran without linking the intent, then keep
   const re = runHook('stop', { session_id: 'v1', stop_hook_active: true }, env);
   assert.equal(re.decision, 'block', 'uncovered written intent re-blocks once');
   assert.match(re.reason, /no outcome record links to #4695 spec "SPEC: Intent flow"/);
-  assert.match(re.reason, /Add the link inline via upsert_record on the existing work\/todo record/);
+  assert.match(re.reason, /Link the existing work\/todo record to it: reconcile with links: .*on an older server upsert_record/);
   const through = runHook('stop', { session_id: 'v1', stop_hook_active: true }, env);
   assert.equal(through, null, 'never re-blocks twice in one cycle');
   const next = runHook('stop', { session_id: 'v1', stop_hook_active: false }, env);
@@ -568,7 +585,7 @@ test('pre-compact marks intents handed off; stop then asks to verify rather than
   assert.equal(stop.decision, 'block', 'handed-off intent is still persistable work');
   assert.match(stop.reason, /already handed to persist before compaction: #4695/);
   assert.match(stop.reason, /do NOT create a second work record/);
-  assert.match(stop.reason, /add it inline via links on the existing record's upsert_record/);
+  assert.match(stop.reason, /Add any missing link between those existing records with reconcile \(links\), or on an older server inline via upsert_record \(id \+ links\)/);
   assert.doesNotMatch(stop.reason, /Intent records written this session/);
 });
 
@@ -1173,7 +1190,7 @@ test('session attribution: hooks name a sanitized claude:<session> label for wri
 });
 
 test('session attribution: every skill or agent that can write to Reqall documents the label', () => {
-  const writeTools = /mcp__(?:plugin_reqall_reqall|Reqall)__(?:upsert_record|upsert_link|delete_record|delete_link|delete_project|sleep_apply|merge_projects)/;
+  const writeTools = /mcp__(?:plugin_reqall_reqall|Reqall)__(?:remember|reconcile|upsert_record|upsert_link|delete_record|delete_link|delete_project|sleep_apply|merge_projects)/;
   const files = [
     ...readdirSync(join(root, 'skills')).map((d) => join('skills', d, 'SKILL.md')),
     ...readdirSync(join(root, 'agents')).map((f) => join('agents', f)),
@@ -1191,13 +1208,13 @@ test('check skill: user-invoked, runs check_project, asks before writing and sto
   assert.match(frontmatter, /^name: check$/m);
   assert.match(frontmatter, /^disable-model-invocation: true$/m, 'it writes on the user\'s request only');
   for (const prefix of ['mcp__plugin_reqall_reqall__', 'mcp__Reqall__']) {
-    for (const op of ['upsert_project', 'check_project', 'search', 'get_record', 'list_links', 'upsert_record', 'upsert_link', 'delete_link']) {
+    for (const op of ['upsert_project', 'check_project', 'search', 'get_record', 'list_links', 'remember', 'reconcile', 'upsert_record', 'upsert_link', 'delete_link']) {
       assert.ok(frontmatter.includes(`  - ${prefix}${op}\n`), `${prefix}${op}`);
     }
     assert.ok(!frontmatter.includes(`${prefix}delete_record`), 'the skill never deletes a record');
     assert.ok(!frontmatter.includes(`${prefix}sleep_apply`));
   }
-  assert.match(skill, /`reqall:check_project` is not offered, the server is older: say so and stop/);
+  assert.match(skill, /neither `reqall:reconcile` nor `reqall:check_project` is offered, the server\s+is older: say so and stop/);
   assert.match(skill, /ask once before writing/);
   assert.match(skill, /Do not add a link to make the check pass/);
   assert.match(skill, /Do not move private evidence into a wider audience/);
@@ -1613,4 +1630,186 @@ test('dream skill and sleep dream review policy meet contract', () => {
   assert.match(sleep, /\bkeep_dream\b/);
   assert.match(sleep, /\bdream_review\b/);
   assert.match(sleep, /Never promote a dream to `spec`[\s\S]*or `arch` without explicit user confirmation/);
+});
+
+/* ---- intent tools: remember and reconcile ---- */
+
+const PLUGIN = 'mcp__plugin_reqall_reqall__';
+const track = (session, tool, toolInput, data, env, extra = {}) =>
+  runHook(
+    'reqall-track',
+    {
+      hook_event_name: 'PostToolUse',
+      session_id: session,
+      tool_name: `${PLUGIN}${tool}`,
+      tool_input: toolInput,
+      tool_response: [{ type: 'text', text: JSON.stringify({ ok: true, data }) }],
+      ...extra,
+    },
+    env,
+  );
+const stateOf = (session, env) => JSON.parse(readFileSync(join(env.CLAUDE_PLUGIN_DATA, `state-${session}`), 'utf8'));
+const saved = (id, kind, links) => ({ action: 'created', record: { id, kind, title: `${kind} ${id}` }, secret_scan_flagged: false, ...(links ? { links } : {}) });
+/** An inline link result as the server returns it: relationship and direction as stored, plus the link row. */
+const inline = (self, target, relationship, direction = 'outgoing', table = 'records') => ({
+  target_id: target,
+  target_table: table,
+  relationship,
+  direction,
+  action: 'created',
+  link: direction === 'outgoing'
+    ? { id: 1, source_id: self, source_table: 'records', target_id: target, target_table: table, relationship }
+    : { id: 1, source_id: target, source_table: table, target_id: self, target_table: 'records', relationship },
+});
+const applied = (source, target, relationship, extra = {}) => ({
+  source_id: source, source_table: 'records', target_id: target, target_table: 'records', relationship, action: 'created', ...extra,
+});
+const audit = (links, statuses) => ({
+  project: { id: 7, name: 'TestProj' },
+  ...(links ? { links_applied: links } : {}),
+  ...(statuses ? { status_updates_applied: statuses } : {}),
+  rules: [], limit: 20, offset: 0,
+});
+
+test('hooks.json sends remember and reconcile to the tracker under both namespaces', () => {
+  const hooks = JSON.parse(readFileSync(join(root, 'hooks', 'hooks.json'), 'utf8')).hooks;
+  const matcher = (event) => new RegExp(`^(?:${hooks[event].find((e) => /reqall-track/.test(e.hooks[0].command)).matcher})$`);
+  for (const ns of [PLUGIN, 'mcp__Reqall__']) {
+    for (const op of ['remember', 'upsert_record']) assert.match(`${ns}${op}`, matcher('PreToolUse'));
+    for (const op of ['remember', 'reconcile', 'upsert_record', 'get_record', 'upsert_link', 'upsert_project', 'subscribe_project', 'poll_subscriptions']) {
+      assert.match(`${ns}${op}`, matcher('PostToolUse'));
+    }
+    for (const op of ['recall', 'unfinished', 'implications']) assert.doesNotMatch(`${ns}${op}`, matcher('PostToolUse'), 'reads need no bookkeeping');
+  }
+});
+
+test('remember is tracked like upsert_record: intent, coverage from submission, and inline links', () => {
+  const env = W_ENV();
+  track('r1', 'remember', { kind: 'spec' }, saved(501, 'spec'), env);
+  edit('r1', env);
+  assert.match(stopOf('r1', env).reason, /Intent records written this session: #501 spec/);
+
+  const call = { session_id: 'r1', tool_name: `${PLUGIN}remember`, tool_use_id: 'tu-1' };
+  runHook('reqall-track', { ...call, hook_event_name: 'PreToolUse' }, env);
+  const submitted = stateOf('r1', env).write_started['tu-1'];
+  assert.equal(typeof submitted, 'number');
+  // Kind omitted: the server classified it, and only the response says so.
+  track('r1', 'remember', { title: 'work 502' }, saved(502, 'work', [inline(502, 501, 'implements')]), env, { tool_use_id: 'tu-1' });
+  const st = stateOf('r1', env);
+  assert.deepEqual(st.written_ids, [501, 502]);
+  assert.deepEqual(st.outcomes, [{ id: 502, kind: 'work', title: 'work 502' }]);
+  assert.equal(st.covered_until, submitted);
+  assert.deepEqual(st.reconciled, [501]);
+  assert.equal(stopOf('r1', env), null, 'saved and linked: nothing is owed');
+});
+
+test('a refused remember look-alike is not a save', () => {
+  const env = W_ENV();
+  edit('r2', env);
+  runHook('reqall-track', {
+    hook_event_name: 'PostToolUse', session_id: 'r2', tool_name: `${PLUGIN}remember`, tool_input: { kind: 'work', title: 'W' },
+    tool_response: { ok: false, error: { code: 'duplicate_candidate', candidates: [{ id: 77, title: 'W' }] } },
+  }, env);
+  assert.equal(stopOf('r2', env).decision, 'block');
+});
+
+test('reconcile covers an intent through the links it applied, never through a status or a failed link', () => {
+  const env = W_ENV();
+  const setup = (s) => {
+    track(s, 'remember', {}, saved(501, 'spec'), env);
+    edit(s, env);
+    track(s, 'remember', {}, saved(502, 'work'), env);
+    assert.equal(stopOf(s, env).decision, 'block', 'the work is saved but not linked');
+  };
+  setup('c1');
+  track('c1', 'reconcile', {}, audit([applied(502, 501, 'implements')]), env);
+  assert.equal(stopOf('c1', env), null);
+
+  setup('c2');
+  track('c2', 'reconcile', {}, audit([applied(502, 501, 'blocks', { action: 'existing' })]), env);
+  assert.equal(stopOf('c2', env), null, 'an open gap linked by blocks counts, new or not');
+
+  for (const [name, data] of Object.entries({
+    status: audit(undefined, [{ id: 501, status: 'resolved', previous_status: 'open', action: 'updated' }]),
+    audit: audit(),
+    failed: audit([applied(502, 501, 'implements', { action: 'error', error: 'denied' })]),
+    related: audit([applied(502, 501, 'related')]),
+    reversed: audit([applied(501, 502, 'implements')]),
+    project: audit([applied(502, 501, 'implements', { target_table: 'projects' })]),
+  })) {
+    setup(`c3-${name}`);
+    track(`c3-${name}`, 'reconcile', {}, data, env);
+    assert.equal(stateOf(`c3-${name}`, env).reconciled, undefined, name);
+    assert.equal(stopOf(`c3-${name}`, env).decision, 'block', name);
+  }
+});
+
+test('inline links are read in their stored direction', () => {
+  const env = W_ENV();
+  // "spec 501 is implemented_by work 502", saved on the spec itself.
+  track('d1', 'remember', {}, saved(502, 'work'), env);
+  track('d1', 'remember', {}, saved(501, 'spec', [inline(501, 502, 'implements', 'incoming')]), env);
+  assert.deepEqual(stateOf('d1', env).reconciled, [501], 'the spec is covered by its own save');
+
+  // "work 502 is implemented_by spec 501" says nothing about the spec being done.
+  track('d2', 'remember', {}, saved(501, 'spec'), env);
+  track('d2', 'remember', {}, saved(502, 'work', [inline(502, 501, 'implements', 'incoming')]), env);
+  assert.equal(stateOf('d2', env).reconciled, undefined);
+
+  // A project whose id collides with the intent's is not the intent.
+  track('d3', 'remember', {}, saved(501, 'spec'), env);
+  track('d3', 'remember', {}, saved(502, 'work', [inline(502, 501, 'implements', 'outgoing', 'projects')]), env);
+  assert.equal(stateOf('d3', env).reconciled, undefined);
+
+  // A spec that implements an arch decision is still intent, not an outcome.
+  track('d4', 'remember', {}, saved(601, 'arch'), env);
+  track('d4', 'remember', {}, saved(602, 'spec', [inline(602, 601, 'implements')]), env);
+  assert.equal(stateOf('d4', env).reconciled, undefined);
+});
+
+test('skills and agent prefer the intent tools, pre-approve them, and name the fallback', () => {
+  const uses = {
+    'skills/context/SKILL.md': ['recall', 'unfinished', 'implications', 'remember'],
+    'skills/intend/SKILL.md': ['recall', 'implications', 'remember', 'reconcile'],
+    'skills/document/SKILL.md': ['recall', 'remember', 'reconcile'],
+    'skills/persist/SKILL.md': ['recall', 'remember', 'reconcile'],
+    'skills/check/SKILL.md': ['remember', 'reconcile'],
+    'skills/review/SKILL.md': ['unfinished', 'implications', 'remember', 'reconcile'],
+    'skills/triage/SKILL.md': ['recall', 'remember', 'reconcile'],
+    'skills/dream/SKILL.md': ['remember'],
+    'agents/reqall-documenter.md': ['recall', 'remember', 'reconcile'],
+  };
+  const fallback = { recall: 'search', unfinished: 'list_records', implications: 'impact', remember: 'upsert_record', reconcile: 'upsert_link' };
+  for (const [file, tools] of Object.entries(uses)) {
+    const text = readFileSync(join(root, file), 'utf-8');
+    const [, frontmatter, ...rest] = text.split('---');
+    const body = rest.join('---');
+    assert.match(body, /older server/, file);
+    // Every reqall tool the text calls is pre-approved under both namespaces.
+    const called = new Set([...body.matchAll(/`reqall:([a-z]+(?:_[a-z]+)*)`/g)].map((m) => m[1]));
+    for (const skill of readdirSync(join(root, 'skills'))) called.delete(skill);
+    // Left out of allowed-tools on purpose: deleting a record always prompts.
+    called.delete('delete_record');
+    for (const tool of tools) assert.ok(called.has(tool), `${file} calls ${tool}`);
+    for (const tool of called) {
+      for (const ns of [PLUGIN, 'mcp__Reqall__']) assert.ok(frontmatter.includes(`  - ${ns}${tool}\n`), `${file}: ${ns}${tool}`);
+    }
+    if (file.includes('review')) continue; // reads record by record; implications has no substitute there
+    for (const tool of tools) assert.ok(called.has(fallback[tool]), `${file} names ${fallback[tool]} for ${tool}`);
+  }
+});
+
+test('hook messages name the intent tools and what to do when memory is unreachable', () => {
+  const env = { CLAUDE_PLUGIN_DATA: dataDir() };
+  const ctx = runHook('session-start', { session_id: 'm1', cwd: root }, env).hookSpecificOutput.additionalContext;
+  assert.match(ctx, /schema lists a session_id argument \(remember, reconcile, upsert_record, upsert_link,/);
+  assert.match(ctx, /tell the user that memory was not used/);
+});
+
+test('manifest, package.json and lockfile versions agree', () => {
+  const read = (f) => JSON.parse(readFileSync(join(root, f), 'utf-8'));
+  const { version } = read('package.json');
+  assert.equal(read('.claude-plugin/plugin.json').version, version);
+  assert.equal(read('package-lock.json').version, version);
+  assert.equal(read('package-lock.json').packages[''].version, version);
 });

@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 /**
- * PostToolUse (reqall upsert_record | get_record | upsert_link |
- * upsert_project | subscribe_project | poll_subscriptions): side-effect-only
- * bookkeeping for the other hooks. Prints nothing.
+ * PostToolUse (reqall remember | upsert_record | get_record | reconcile |
+ * upsert_link | upsert_project | subscribe_project | poll_subscriptions):
+ * side-effect-only bookkeeping for the other hooks. Prints nothing.
+ *
+ * remember and upsert_record share one server write path and result shape, so
+ * everything said below about a record write holds for both.
  *
  * - upsert_record of a spec/arch → `written` intent; get_record of one →
  *   `consulted` intent (the intend skill reads the record it selects, so
@@ -16,8 +19,15 @@
  *   which is what lets the Stop hook's verification pass clear it. An outcome
  *   write also advances `covered_until` (see SessionState), which is what
  *   lets the Stop hook end a turn without blocking.
- * - upsert_link that implements/blocks a tracked intent (the persist skill's
- *   repair for a failed inline link) reconciles it the same way.
+ * - reconcile or upsert_link that implements/blocks a tracked intent (a link
+ *   between existing records, or the repair for a failed inline link)
+ *   reconciles it the same way. A status change made by reconcile does not:
+ *   a status is not evidence.
+ *
+ * Which intent a link covers is read from its stored direction. Inverse
+ * labels (implemented_by, blocked_by) come back as the canonical relationship
+ * with direction "incoming", so there target_id names the outcome and the
+ * written record is the one covered.
  * - upsert_project → project_id / project_name for later polls.
  * - subscribe_project → subscribed_project_id, so UserPromptSubmit knows the
  *   model already subscribed and can ask it to poll, or to rebind after the
@@ -26,7 +36,7 @@
  *   calls run their hooks side by side, so upsert_project's may finish
  *   after subscribe_project's).
  *
- * Also registered on PreToolUse for upsert_record, where it only notes the
+ * Also registered on PreToolUse for remember and upsert_record, where it only notes the
  * submission time that a main-agent outcome write is later credited with.
  * Both registrations are synchronous so that time is on file before the
  * write, and the write's result before the session's next tool call.
@@ -38,6 +48,7 @@
  * located by walking every string/object in the payload.
  */
 import { appendIntent, consumedOwnIds, coverUntil, isDocumenter, isIntentKind, parseProjectId, readIntents, readState, readStdin, retireOwnIds, sessionKey, updateState, } from './common.js';
+const isRecords = (table) => table === undefined || table === 'records';
 function walk(value, found, depth = 0) {
     if (depth > 8 || value === null || value === undefined)
         return;
@@ -84,22 +95,51 @@ function walk(value, found, depth = 0) {
         }
         if (Array.isArray(obj.results) && found.poll === undefined)
             found.poll = obj;
-        // Inline link results: {target_id, relationship, action: created|existing|error}
-        if (typeof obj.target_id === 'number' &&
-            (obj.relationship === 'implements' || obj.relationship === 'blocks') &&
-            (obj.action === 'created' || obj.action === 'existing' || obj.action === undefined) &&
-            !obj.error) {
-            found.linked.push(obj.target_id);
+        // Inline results ({target_id, relationship, direction, action}) leave out
+        // the written record; reconcile results and link rows name both ends.
+        if (typeof obj.target_id === 'number' && obj.relationship !== undefined) {
+            const applied = (obj.action === 'created' || obj.action === 'existing' || obj.action === undefined) && !obj.error;
+            const covering = obj.relationship === 'implements' || obj.relationship === 'blocks';
+            if (applied && covering && isRecords(obj.source_table) && isRecords(obj.target_table)) {
+                if (typeof obj.source_id === 'number')
+                    found.links.push({ source: obj.source_id, target: obj.target_id });
+                else if (obj.direction === 'incoming')
+                    found.links.push({ source: obj.target_id });
+                else
+                    found.links.push({ target: obj.target_id });
+            }
         }
         for (const v of Object.values(obj))
             walk(v, found, depth + 1);
     }
 }
+/**
+ * Tracked intents these links cover. `self` stands in for the end an inline
+ * result leaves out. An intent is covered by an outcome only, so a record
+ * linked to itself, or one intent implementing another (a spec under an
+ * arch), covers nothing.
+ */
+function coveredIntents(key, links, self) {
+    const intentIds = new Set(readIntents(key).map((i) => i.id));
+    const covered = links
+        .map((l) => ({ source: l.source ?? self, target: l.target ?? self }))
+        .filter((l) => l.source !== l.target && !(l.source !== undefined && intentIds.has(l.source)))
+        .map((l) => l.target)
+        .filter((t) => t !== undefined && intentIds.has(t));
+    return [...new Set(covered)];
+}
+function markReconciled(key, covered) {
+    if (covered.length === 0)
+        return;
+    updateState(key, (st) => {
+        st.reconciled = [...new Set([...(st.reconciled ?? []), ...covered])];
+    });
+}
 const input = readStdin();
-// PreToolUse(upsert_record): note when the write was submitted. Prints nothing.
+// PreToolUse(remember | upsert_record): note when the write was submitted. Prints nothing.
 if (input.hook_event_name === 'PreToolUse') {
     const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
-    if (useId && /__upsert_record$/.test(input.tool_name ?? '')) {
+    if (useId && /__(remember|upsert_record)$/.test(input.tool_name ?? '')) {
         updateState(sessionKey(input), (st) => {
             const kept = Object.entries(st.write_started ?? {}).slice(-49);
             st.write_started = Object.fromEntries([...kept, [useId, Date.now()]]);
@@ -107,12 +147,12 @@ if (input.hook_event_name === 'PreToolUse') {
     }
     process.exit(0);
 }
-const match = /^mcp__[A-Za-z0-9_]+__(upsert_record|get_record|upsert_link|upsert_project|subscribe_project|poll_subscriptions)$/.exec(input.tool_name ?? '');
+const match = /^mcp__[A-Za-z0-9_]+__(remember|upsert_record|get_record|reconcile|upsert_link|upsert_project|subscribe_project|poll_subscriptions)$/.exec(input.tool_name ?? '');
 if (match) {
     const op = match[1];
     const key = sessionKey(input);
     const toolInput = input.tool_input ?? {};
-    const found = { linked: [] };
+    const found = { links: [] };
     walk(input.tool_response, found);
     const failed = found.ok === false;
     if (op === 'upsert_project' && !failed) {
@@ -147,25 +187,23 @@ if (match) {
         if (own.length > 0 && found.poll !== undefined)
             retireOwnIds(key, consumedOwnIds(found.poll, own));
     }
-    else if (op === 'upsert_link' && !failed) {
-        // A repaired link is as good as an inline one for reconciliation; the
-        // response carries the link, else trust the input on success. Only a
-        // record-to-record link can cover an intent (a project id can collide
-        // numerically), and a record cannot cover itself.
-        const rel = toolInput.relationship;
-        const isRecords = (t) => t === undefined || t === 'records';
-        const wellFormed = isRecords(toolInput.source_table) && isRecords(toolInput.target_table) && toolInput.source_id !== toolInput.target_id;
-        const fromInput = typeof toolInput.target_id === 'number' && (rel === 'implements' || rel === 'blocks') ? [toolInput.target_id] : [];
-        const targets = wellFormed ? (found.linked.length > 0 ? found.linked : fromInput) : [];
-        const intentIds = new Set(readIntents(key).map((i) => i.id));
-        const covered = targets.filter((t) => intentIds.has(t));
-        if (covered.length > 0) {
-            updateState(key, (st) => {
-                st.reconciled = [...new Set([...(st.reconciled ?? []), ...covered])];
-            });
-        }
+    else if (op === 'reconcile' && !failed) {
+        // Only links the server reports as applied count: each can fail on its own.
+        markReconciled(key, coveredIntents(key, found.links));
     }
-    else if (op === 'get_record' || op === 'upsert_record') {
+    else if (op === 'upsert_link' && !failed) {
+        // The response carries the link, else trust the input on success. Only a
+        // record-to-record link can cover an intent (a project id can collide
+        // numerically).
+        const rel = toolInput.relationship;
+        const wellFormed = isRecords(toolInput.source_table) && isRecords(toolInput.target_table);
+        const fromInput = typeof toolInput.target_id === 'number' && (rel === 'implements' || rel === 'blocks')
+            ? [{ source: typeof toolInput.source_id === 'number' ? toolInput.source_id : undefined, target: toolInput.target_id }]
+            : [];
+        if (wellFormed)
+            markReconciled(key, coveredIntents(key, found.links.length > 0 ? found.links : fromInput));
+    }
+    else if (op === 'get_record' || op === 'remember' || op === 'upsert_record') {
         const via = op === 'get_record' ? 'consulted' : 'written';
         const id = found.id ?? (typeof toolInput.id === 'number' ? toolInput.id : undefined);
         // A read carries no kind in its input; only trust the response for consulted entries.
@@ -175,8 +213,9 @@ if (match) {
             appendIntent(key, { id, kind, title, action: found.action, via });
         }
         if (via === 'written' && !failed) {
-            const intentIds = new Set(readIntents(key).map((i) => i.id));
-            const covered = found.linked.filter((t) => intentIds.has(t));
+            // Read after the write itself is registered, so a spec saved with an
+            // implemented_by link to its outcome is covered by that same call.
+            const covered = coveredIntents(key, found.links, id);
             updateState(key, (st) => {
                 const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
                 const started = useId ? st.write_started?.[useId] : undefined;
@@ -218,9 +257,9 @@ if (match) {
                         const rest = (st.outcomes ?? []).filter((o) => o.id !== id);
                         st.outcomes = [...rest, { id, kind, title: String(title).slice(0, 160) }].slice(-20);
                     }
-                    if (covered.length > 0)
-                        st.reconciled = [...new Set([...(st.reconciled ?? []), ...covered])];
                 }
+                if (covered.length > 0)
+                    st.reconciled = [...new Set([...(st.reconciled ?? []), ...covered])];
             });
         }
     }
