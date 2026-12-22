@@ -90,6 +90,14 @@ export interface SessionState {
     written_ids?: number[];
     /** Intent ids covered by an outcome record's implements/blocks link this session. */
     reconciled?: number[];
+    /** Links seen this cycle from a record to a tracked intent; `reconciled` is worked out from them. */
+    intent_links?: {
+        source: number;
+        target: number;
+        rel: 'implements' | 'blocks';
+    }[];
+    /** Kind and status of records seen this session, by id: what a link from one is worth. */
+    seen?: Record<string, SeenRecord>;
     /** When the Stop hook last blocked for persist; unset once verified. */
     block_at?: number;
     /** The verification pass already re-blocked once for this cycle. */
@@ -114,6 +122,10 @@ export interface SessionState {
      * instead of writing the same work a second time (GH reqall_net#128).
      */
     outcomes?: OutcomeEntry[];
+}
+export interface SeenRecord {
+    kind?: string;
+    status?: string;
 }
 export interface DocumenterRun {
     /** Launch time (SubagentStart). */

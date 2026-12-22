@@ -3,8 +3,8 @@
  * PreToolUse (Write|Edit|NotebookEdit): surface file-specific records before
  * modification.
  *
- * Asks for search even when the server offers recall: a file path is a weak
- * match by meaning, and recall returns nothing for weak matches.
+ * Asks for search even when the server offers recall: a file path can be a
+ * weak match by meaning, and recall leaves weak matches out.
  *
  * Asked once per file and agent within REQALL_FILE_INTERVAL_MIN (default 30,
  * 0 asks on every edit), so a run of edits to one file is not interrupted by
@@ -31,7 +31,7 @@ if (filePath && throttle(`file-${fileKey()}-${sessionKey(input)}`, intervalEnv('
       `architecture decisions). When the search schema lists them, also pass include_body=true ` +
       `and max_body_chars=2000, and call get_record only for a result with body_truncated=true ` +
       `or no body. If results are found, consider them before proceeding; if the ` +
-      `edit changes what one of them describes, call implications on it first (impact with ` +
-      `direction="semantic" on an older server).`,
+      `edit changes what one of them describes, call implications on it first (impact on an ` +
+      `older server, with direction="semantic" where its schema lists it).`,
   );
 }

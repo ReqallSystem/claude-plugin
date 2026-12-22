@@ -72,6 +72,7 @@ if (!input.stop_hook_active) {
             delete st.block_at;
             delete st.reblocked;
             delete st.reconciled;
+            delete st.intent_links;
         });
     }
     else if (owed.length === 0 && activity > 0 && documenterRunning) {
@@ -121,6 +122,7 @@ else {
                 delete s.block_at;
                 delete s.reblocked;
                 delete s.reconciled;
+                delete s.intent_links;
             });
         }
     }

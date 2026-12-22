@@ -126,7 +126,9 @@ another one.
 The server compares the new record with those of the same project and kind:
 
 - **Same title and body as an existing record**: that record is returned with
-  `action: "deduplicated"`. Nothing was written; treat it as already saved.
+  `action: "deduplicated"`. Its text was not touched, but a `status` you sent
+  replaces the one it had, and your `links` are applied. Treat it as saved, and
+  do not send a repeat with a status you do not mean.
 - **A look-alike exists** (same title, or similar content): the call fails
   with code `duplicate_candidate`. **Nothing was saved and no links were
   applied.** The error lists the candidates (`id`, `title`, `status`,
@@ -210,7 +212,7 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    - Ask: "Is this the same issue, related, or a new issue?"
    - If duplicate: update the existing record with new details via
      `reqall:remember` (or `reqall:upsert_record` on an older server; pass
-     its `id`), add a note about the
+     its `id` and no `project_id`), add a note about the
      additional report, and stop
    - If related: proceed to create a new record and link it in step 8
 
@@ -226,10 +228,12 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 
 7. **Create the record** -- Call `reqall:remember` (or
    `reqall:upsert_record` on an older server) with:
-   - `project_id` from step 1. When the tool schema lists `project_name`,
-     pass the exact project name with it. On an update (`id` given)
-     `project_name` only checks the record's current project; to move a
-     record, pass the new `project_id` explicitly.
+   - On a create, `project_id` from step 1. When the tool schema lists
+     `project_name`, pass the exact project name with it.
+   - On an update, `id` and **no** `project_id`: a `project_id` moves the
+     record into that project. `project_name` alone is safe, as it only checks
+     the record's current project; if it is refused, the record belongs to
+     another project, so leave it there and link to it instead.
    - `kind` from the Category Table
    - `status`: `open`
    - `title`: `{PREFIX} {PRIORITY}: {concise title}`

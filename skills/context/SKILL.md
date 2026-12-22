@@ -216,7 +216,7 @@ The PreToolUse hook instructs Claude to call `reqall:search` with the file
 path before a Write, Edit, or NotebookEdit (once per file within
 `REQALL_FILE_INTERVAL_MIN`), with `include_body: true` and
 `max_body_chars: 2000` when the tool schema lists them. Use `search` there even
-when `recall` is offered: a file path or exact identifier is a weak match by
-meaning, and `recall` returns nothing for weak matches. This supplements the broad
+when `recall` is offered: a file path or exact identifier can be a weak match by
+meaning, and `recall` leaves weak matches out. This supplements the broad
 search done here by surfacing file-specific records (specs, issues,
 decisions) at the moment of modification.

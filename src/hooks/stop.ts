@@ -99,6 +99,7 @@ if (!input.stop_hook_active) {
       delete st.block_at;
       delete st.reblocked;
       delete st.reconciled;
+      delete st.intent_links;
     });
   } else if (owed.length === 0 && activity > 0 && documenterRunning) {
     // Persisting is in progress. Leave the marker: the next Stop finds the
@@ -145,6 +146,7 @@ if (!input.stop_hook_active) {
         delete s.block_at;
         delete s.reblocked;
         delete s.reconciled;
+        delete s.intent_links;
       });
     }
   }

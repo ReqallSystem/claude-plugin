@@ -108,20 +108,21 @@ work to the machine project. Do not migrate or rename existing records.
    changes — output "Nothing to document." and stop.
 3. When the server offers `reqall:recall`, call it with a short description
    of the work and the `project_name`. It ranks work logs below decisions, so
-   to find this session's `work` record pass `kind: "work"`. When it is not
+   to find this session's `work` record pass `kind: "work"` and
+   `project_only: true`. When it is not
    offered (older server), call `reqall:search`. When the
    tool schema lists them (older servers do not), pass `include_body: true`
    with a `max_body_chars` budget so the bodies come back with the results.
    Call `reqall:get_record` only for a result with `body_truncated: true`
    or no `body`. If an
-   existing record already covers the work, update that record via
+   existing record of this project already covers the work, update that record via
    `reqall:remember` (pass its `id`) instead of creating a duplicate.
 4. Otherwise create the record with `reqall:remember` and the `project_id`
    from step 1. When `reqall:remember` is not offered (older server), use
    `reqall:upsert_record` for this and every other save; when the
-   tool schema lists `project_name`, pass the exact project name with it
-   (on an update it only checks the record's current project; moving a
-   record needs the new `project_id`). Classify kind/status (bug fix →
+   tool schema lists `project_name`, pass the exact project name with it.
+   On an update never send `project_id`, which would move the record into
+   that project; `project_name` only checks the record's current project. Classify kind/status (bug fix →
    issue/resolved, new bug → issue/open, completed task → todo/resolved,
    new task → todo/open, architecture decision → arch/resolved, spec →
    spec/open, test scenario → test/open, progress on a larger task →
@@ -139,7 +140,8 @@ work to the machine project. Do not migrate or rename existing records.
    save itself when the tool schema offers that
    field (implements, tests, blocks, parent, related); use
    `reqall:upsert_link` only when it does not. A `work` record
-   `implements` the spec/arch it progresses toward, when one exists.
+   `implements` the spec/arch it progresses toward, when one exists; keep it
+   `active` while anything is left to do, and say what is left in the body.
 6. Check the record result first. If the call failed with code
    `duplicate_candidate`, nothing was saved and no links were applied: the
    error lists look-alike records. If one is the same work item, resend with
@@ -147,7 +149,7 @@ work to the machine project. Do not migrate or rename existing records.
    (call `reqall:get_record` first when the excerpt is not enough). If your
    item is a different one, resend the same call with `allow_duplicate: true`.
    `action: "deduplicated"` means the identical record already exists; treat
-   it as saved.
+   it as saved (a `status` you sent and your `links` were applied to it).
 7. Check every inline link result: `created` / `existing` succeed; `error`
    means the record saved but the edge did not — repair it with
    `reqall:reconcile` (its `links` take `source_id`, `target_id` and

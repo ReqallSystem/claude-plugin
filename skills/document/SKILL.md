@@ -161,7 +161,9 @@ another one.
 The server compares the new record with those of the same project and kind:
 
 - **Same title and body as an existing record**: that record is returned with
-  `action: "deduplicated"`. Nothing was written; treat it as already saved.
+  `action: "deduplicated"`. Its text was not touched, but a `status` you sent
+  replaces the one it had, and your `links` are applied. Treat it as saved, and
+  do not send a repeat with a status you do not mean.
 - **A look-alike exists** (same title, or similar content): the call fails
   with code `duplicate_candidate`. **Nothing was saved and no links were
   applied.** The error lists the candidates (`id`, `title`, `status`,
@@ -192,7 +194,9 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
 3. **Look for existing records** — When the server offers `reqall:recall`,
    call it with a short description of the work and the `project_name` to
    find records that may already track this item. It ranks work logs below
-   decisions, so to find this session's `work` record pass `kind: "work"`.
+   decisions, so to find this session's `work` record pass `kind: "work"`
+   and `project_only: true`. Without `project_only` it also returns other
+   projects' records.
 
    When `reqall:recall` is not offered (older server), call `reqall:search`
    instead. When the tool schema lists them (older servers do not), pass
@@ -200,15 +204,17 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    back with the results. Either way, call `reqall:get_record` only for a
    result with `body_truncated: true` or no `body`.
 
-   If an existing record covers this work, update it in step 4 by passing its
+   If an existing record of this project covers this work, update it in step 4 by passing its
    `id` rather than creating a duplicate.
 
 4. **Save the record** — Call `reqall:remember` (or `reqall:upsert_record` on
    an older server) with:
-   - `project_id` from step 1. When the tool schema lists `project_name`,
-     pass the exact project name with it. On an update (`id` given)
-     `project_name` only checks the record's current project; to move a
-     record, pass the new `project_id` explicitly.
+   - On a create, `project_id` from step 1. When the tool schema lists
+     `project_name`, pass the exact project name with it.
+   - On an update, `id` and **no** `project_id`: a `project_id` moves the
+     record into that project. `project_name` alone is safe, as it only checks
+     the record's current project; if it is refused, the record belongs to
+     another project, so leave it there and link to it instead.
    - `kind` and `status` from the classification table
    - A short, descriptive `title` with the appropriate prefix
    - A `body` summarizing what was done and why. Include file paths,
@@ -226,10 +232,12 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
    - A new task is `related` to or `blocks` an existing record
    - A spec is `parent` of sub-specifications
    - A `work` record `implements` the spec/arch it is progressing toward
-     (intent recorded by `reqall:intend`), when one exists
+     (intent recorded by `reqall:intend`), when one exists. Keep it `active`
+     while anything is left to do, and say what is left in the body: an
+     `active` record does not settle the intent, `reqall:persist` does
 
-6. **Check results** — the record result and every inline link result
-   must be `created` / `existing`. An `error` link means partial
+6. **Check results** — the record result must be `created`, `updated` or
+   `deduplicated`, and every inline link result `created` or `existing`. An `error` link means partial
    persistence: repair with `reqall:reconcile` (or `reqall:upsert_link` on
    an older server) between the existing records; never recreate the record. Confirm with `reqall:list_links`
    when a result was ambiguous.

@@ -184,9 +184,9 @@ test('pre-tool stays on search, points at implications, and asks once per file, 
   const ask = (file, extra = {}, e = env) =>
     runHook('pre-tool', { session_id: 'f1', tool_name: 'Edit', tool_input: { file_path: file }, ...extra }, e);
   const ctx = ask('/a.ts').hookSpecificOutput.additionalContext;
-  assert.match(ctx, /call reqall:search with query="\/a\.ts"/, 'recall drops file paths as weak matches');
+  assert.match(ctx, /call reqall:search with query="\/a\.ts"/, 'recall can leave a file path out as a weak match');
   assert.doesNotMatch(ctx, /recall/);
-  assert.match(ctx, /call implications on it first \(impact with direction="semantic" on an older server\)/);
+  assert.match(ctx, /call implications on it first \(impact on an older server, with direction="semantic" where its schema lists it\)/);
   assert.equal(ask('/a.ts'), null, 'a second edit of the same file is not interrupted');
   assert.ok(ask('/b.ts'), 'another file is asked about');
   assert.ok(ask('/a.ts', { agent_id: 'sub-1' }), 'a subagent has not seen the first answer');
@@ -1732,6 +1732,7 @@ test('reconcile covers an intent through the links it applied, never through a s
   for (const [name, data] of Object.entries({
     status: audit(undefined, [{ id: 501, status: 'resolved', previous_status: 'open', action: 'updated' }]),
     audit: audit(),
+    closedgap: audit([applied(503, 501, 'blocks')], [{ id: 503, status: 'resolved', previous_status: 'open', action: 'updated' }]),
     failed: audit([applied(502, 501, 'implements', { action: 'error', error: 'denied' })]),
     related: audit([applied(502, 501, 'related')]),
     reversed: audit([applied(501, 502, 'implements')]),
@@ -1739,7 +1740,7 @@ test('reconcile covers an intent through the links it applied, never through a s
   })) {
     setup(`c3-${name}`);
     track(`c3-${name}`, 'reconcile', {}, data, env);
-    assert.equal(stateOf(`c3-${name}`, env).reconciled, undefined, name);
+    assert.deepEqual(stateOf(`c3-${name}`, env).reconciled ?? [], [], name);
     assert.equal(stopOf(`c3-${name}`, env).decision, 'block', name);
   }
 });
@@ -1764,7 +1765,65 @@ test('inline links are read in their stored direction', () => {
   // A spec that implements an arch decision is still intent, not an outcome.
   track('d4', 'remember', {}, saved(601, 'arch'), env);
   track('d4', 'remember', {}, saved(602, 'spec', [inline(602, 601, 'implements')]), env);
-  assert.equal(stateOf('d4', env).reconciled, undefined);
+  assert.deepEqual(stateOf('d4', env).reconciled, []);
+});
+
+test('what a link settles follows the record it comes from, and is judged again when that record changes', () => {
+  const env = W_ENV();
+  const rec = (id, kind, status, links) => ({ ...saved(id, kind, links), record: { id, kind, status, title: `${kind} ${id}` } });
+  const settled = (s) => stateOf(s, env).reconciled ?? [];
+  const spec = (s) => track(s, 'remember', {}, rec(501, 'spec', 'open'), env);
+
+  spec('s1');
+  track('s1', 'remember', {}, rec(502, 'work', 'active', [inline(502, 501, 'implements')]), env);
+  assert.deepEqual(settled('s1'), [], 'work in progress leaves the rest owed');
+  track('s1', 'remember', { id: 502, status: 'resolved' }, rec(502, 'work', 'resolved'), env);
+  assert.deepEqual(settled('s1'), [501], 'finishing it settles the intent without sending the link again');
+
+  spec('s2');
+  track('s2', 'remember', {}, rec(503, 'todo', 'open', [inline(503, 501, 'blocks')]), env);
+  assert.deepEqual(settled('s2'), [501], 'an open gap task accounts for the intent');
+  track('s2', 'reconcile', {}, audit(undefined, [{ id: 503, status: 'resolved', previous_status: 'open', action: 'updated' }]), env);
+  assert.deepEqual(settled('s2'), [], 'closing the gap without linking the work makes it owed again');
+  track('s2', 'reconcile', {}, audit([applied(503, 501, 'implements')]), env);
+  assert.deepEqual(settled('s2'), [501]);
+
+  // Reading a decision first must not change what its link is worth.
+  for (const [status, want] of [['resolved', [501]], ['open', []]]) {
+    const s = `s3-${status}`;
+    spec(s);
+    track(s, 'get_record', { id: 601 }, { record: { id: 601, kind: 'arch', status, title: 'ARCH: x' } }, env);
+    track(s, 'reconcile', {}, audit([applied(601, 501, 'implements')]), env);
+    assert.deepEqual(settled(s), want, `arch ${status}`);
+  }
+});
+
+test('results are read from the envelope only: a summary line is skipped and a record body is data', () => {
+  const env = W_ENV();
+  const send = (session, tool, tool_response) =>
+    runHook('reqall-track', { hook_event_name: 'PostToolUse', session_id: session, tool_name: `${PLUGIN}${tool}`, tool_input: {}, tool_response }, env);
+  // The server's text block: one summary line, then the JSON.
+  const text = (line, data) => [{ type: 'text', text: `${line}\n${JSON.stringify({ ok: true, data })}` }];
+  send('e1', 'remember', text('Created [spec] #501 {odd} title', saved(501, 'spec')));
+  send('e1', 'remember', { content: text('Created [work] #502', saved(502, 'work')) });
+  send('e1', 'reconcile', text('Links: 1 created.', audit([applied(502, 501, 'implements')])));
+  assert.deepEqual(stateOf('e1', env).written_ids, [501, 502]);
+  assert.deepEqual(stateOf('e1', env).reconciled, [501]);
+
+  const body = JSON.stringify({ target_id: 501, relationship: 'implements', record: { id: 999, kind: 'spec' } });
+  const work = saved(502, 'work');
+  work.record.body = body;
+  send('e2', 'remember', text('Created', saved(501, 'spec')));
+  send('e2', 'remember', { structuredContent: { ok: true, data: work } });
+  assert.deepEqual(stateOf('e2', env).written_ids, [501, 502], 'JSON quoted in a body is not a record');
+  assert.equal(stateOf('e2', env).reconciled, undefined, 'nor a link');
+});
+
+test('updates never send project_id, which would move a record found in another project', () => {
+  const flat = (f) => readFileSync(join(root, f), 'utf-8').replace(/\s+/g, ' ');
+  for (const n of ['intend', 'document', 'persist', 'triage']) assert.match(flat(`skills/${n}/SKILL.md`), /\*\*no\*\* `project_id`/, n);
+  assert.match(flat('agents/reqall-documenter.md'), /On an update never send `project_id`/);
+  for (const f of ['skills/document/SKILL.md', 'skills/persist/SKILL.md', 'agents/reqall-documenter.md']) assert.match(flat(f), /`project_only: true`/, f);
 });
 
 test('skills and agent prefer the intent tools, pre-approve them, and name the fallback', () => {

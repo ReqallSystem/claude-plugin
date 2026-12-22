@@ -126,7 +126,9 @@ another one.
 The server compares the new record with those of the same project and kind:
 
 - **Same title and body as an existing record**: that record is returned with
-  `action: "deduplicated"`. Nothing was written; treat it as already saved.
+  `action: "deduplicated"`. Its text was not touched, but a `status` you sent
+  replaces the one it had, and your `links` are applied. Treat it as saved, and
+  do not send a repeat with a status you do not mean.
 - **A look-alike exists** (same title, or similar content): the call fails
   with code `duplicate_candidate`. **Nothing was saved and no links were
   applied.** The error lists the candidates (`id`, `title`, `status`,
@@ -168,14 +170,15 @@ Omit `allow_duplicate` when the tool schema does not list it (older server).
      Stop/PreCompact hooks can still name it after compaction). Then
      **update it** via `reqall:remember` (or `reqall:upsert_record` on an
      older server; pass its `id`) only if the agreed scope adds something;
-     otherwise leave it as is.
+     otherwise leave it as is. On an update send **no** `project_id`: it
+     would move the record into that project. `project_name` alone is safe, as
+     it only checks the record's current project. Do not update a match from
+     another project: link to it.
    - No match → **create one record** with `reqall:remember` (or
      `reqall:upsert_record` on an older server) and the `project_id` from
      step 1.
      When the tool schema lists `project_name`, pass the exact project name
-     with it. On an update (`id` given) `project_name` only checks the
-     record's current project; to move a record, pass the new `project_id`
-     explicitly.
+     with it.
      - `kind: "spec"`, `status: "open"` for new or changed behavior.
        Title prefix by area: `SPEC:`, `API:`, `AUTH:`, `DATA:`, `UI:`.
      - `kind: "arch"`, `status: "open"` for a structural decision the work

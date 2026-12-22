@@ -21,8 +21,8 @@
  *   lets the Stop hook end a turn without blocking.
  * - reconcile or upsert_link that implements/blocks a tracked intent (a link
  *   between existing records, or the repair for a failed inline link)
- *   reconciles it the same way. A status change made by reconcile does not:
- *   a status is not evidence.
+ *   reconciles it the same way. What a link is worth depends on the record it
+ *   comes from (see settles), and is judged again when that record changes.
  *
  * Which intent a link covers is read from its stored direction. Inverse
  * labels (implemented_by, blocked_by) come back as the canonical relationship
@@ -43,9 +43,9 @@
  * - poll_subscriptions by the model → own-write ids whose actor=self events
  *   were delivered are retired, so a later same-account edit still shows.
  *
- * The MCP tool response reaches hooks either as a content-block array
- * ([{type:'text', text:'{...}'}]) or as a parsed object, so the record is
- * located by walking every string/object in the payload.
+ * The MCP tool response reaches hooks as a content-block array
+ * ([{type:'text', text:'...'}]), a full MCP result, or a parsed object; see
+ * payloadOf.
  */
 import {
   appendIntent,
@@ -60,101 +60,143 @@ import {
   retireOwnIds,
   sessionKey,
   updateState,
+  type SeenRecord,
+  type SessionState,
 } from './common.js';
 
-/** An applied implements/blocks link; an undefined end is the written record. */
+type Obj = Record<string, unknown>;
+
+/** An applied implements/blocks link between records, as stored. */
 interface FoundLink {
-  source?: number;
-  target?: number;
+  source: number;
+  target: number;
+  rel: 'implements' | 'blocks';
 }
 
-interface FoundRecord {
+interface Found {
+  ok?: boolean;
+  /** The tool's own result: the envelope's `data`, or the bare payload. */
+  data: Obj;
   id?: number;
   kind?: string;
   title?: string;
+  status?: string;
   action?: string;
-  ok?: boolean;
-  project?: { id?: unknown; name?: unknown };
-  subscription?: { project_id?: unknown };
-  /** A poll_subscriptions payload ({results: [...]}) when present. */
-  poll?: unknown;
-  /** Applied record-to-record implements/blocks links, as stored. */
-  links: FoundLink[];
 }
 
+const asObj = (v: unknown): Obj | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : undefined);
+const list = (v: unknown): Obj[] => (Array.isArray(v) ? v.map(asObj).filter((o): o is Obj => o !== undefined) : []);
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined);
 const isRecords = (table: unknown): boolean => table === undefined || table === 'records';
 
-function walk(value: unknown, found: FoundRecord, depth = 0): void {
-  if (depth > 8 || value === null || value === undefined) return;
+/**
+ * The result payload inside a tool response. Only the wrapping is searched:
+ * what lies inside the payload (a record body may well hold JSON of its own)
+ * is data and is never read as a result. A text block is either plain JSON or
+ * a one-line summary followed by the JSON.
+ */
+function payloadOf(value: unknown): Obj | undefined {
   if (typeof value === 'string') {
-    const t = value.trim();
-    if (t.startsWith('{') || t.startsWith('[')) {
-      try {
-        walk(JSON.parse(t), found, depth + 1);
-      } catch {
-        // not JSON — ignore
-      }
+    const text = value.trim();
+    const json = /^[{[]/.test(text) ? text : text.slice(text.indexOf('\n') + 1).trim();
+    if (!/^[{[]/.test(json)) return undefined;
+    try {
+      return payloadOf(JSON.parse(json));
+    } catch {
+      return undefined;
     }
-    return;
   }
   if (Array.isArray(value)) {
-    for (const v of value) walk(v, found, depth + 1);
-    return;
+    for (const v of value) {
+      const inner = payloadOf(v);
+      if (inner) return inner;
+    }
+    return undefined;
   }
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>;
-    if (typeof obj.ok === 'boolean' && found.ok === undefined) found.ok = obj.ok;
-    // An MCP-level error ({isError: true, content: [...]}) carries no `ok`.
-    if (obj.isError === true) found.ok = false;
-    if (typeof obj.action === 'string' && found.action === undefined) found.action = obj.action;
-    const rec = obj.record;
-    if (rec && typeof rec === 'object') {
-      const r = rec as Record<string, unknown>;
-      if (typeof r.id === 'number') found.id = r.id;
-      if (typeof r.kind === 'string') found.kind = r.kind;
-      if (typeof r.title === 'string') found.title = r.title;
-    }
-    if (obj.project && typeof obj.project === 'object' && !found.project) found.project = obj.project as FoundRecord['project'];
-    if (obj.subscription && typeof obj.subscription === 'object' && !found.subscription) {
-      found.subscription = obj.subscription as FoundRecord['subscription'];
-    }
-    if (Array.isArray(obj.results) && found.poll === undefined) found.poll = obj;
-    // Inline results ({target_id, relationship, direction, action}) leave out
-    // the written record; reconcile results and link rows name both ends.
-    if (typeof obj.target_id === 'number' && obj.relationship !== undefined) {
-      const applied = (obj.action === 'created' || obj.action === 'existing' || obj.action === undefined) && !obj.error;
-      const covering = obj.relationship === 'implements' || obj.relationship === 'blocks';
-      if (applied && covering && isRecords(obj.source_table) && isRecords(obj.target_table)) {
-        if (typeof obj.source_id === 'number') found.links.push({ source: obj.source_id, target: obj.target_id });
-        else if (obj.direction === 'incoming') found.links.push({ source: obj.target_id });
-        else found.links.push({ target: obj.target_id });
-      }
-    }
-    for (const v of Object.values(obj)) walk(v, found, depth + 1);
+  const obj = asObj(value);
+  if (!obj) return undefined;
+  if (typeof obj.ok === 'boolean') return obj;
+  if (obj.type === 'text') return payloadOf(obj.text);
+  if (obj.structuredContent !== undefined || Array.isArray(obj.content)) {
+    return payloadOf(obj.structuredContent) ?? payloadOf(obj.content);
   }
+  return obj;
+}
+
+function read(response: unknown): Found {
+  const payload = payloadOf(response);
+  const data = asObj(payload?.data) ?? payload ?? {};
+  const record = asObj(data.record);
+  return {
+    // An MCP-level error ({isError: true, content: [...]}) may carry no `ok`.
+    ok: asObj(response)?.isError === true ? false : typeof payload?.ok === 'boolean' ? payload.ok : undefined,
+    data,
+    id: num(record?.id),
+    kind: str(record?.kind),
+    title: str(record?.title),
+    status: str(record?.status),
+    action: str(data.action),
+  };
 }
 
 /**
- * Tracked intents these links cover. `self` stands in for the end an inline
- * result leaves out. An intent is covered by an outcome only, so a record
- * linked to itself, or one intent implementing another (a spec under an
- * arch), covers nothing.
+ * Applied links among these results. Inline results ({target_id,
+ * relationship, direction, action}) leave out the written record, which is
+ * `self`; reconcile results and link rows name both ends. A record linked to
+ * itself is no link.
  */
-function coveredIntents(key: string, links: FoundLink[], self?: number): number[] {
-  const intentIds = new Set(readIntents(key).map((i) => i.id));
-  const covered = links
-    .map((l) => ({ source: l.source ?? self, target: l.target ?? self }))
-    .filter((l) => l.source !== l.target && !(l.source !== undefined && intentIds.has(l.source)))
-    .map((l) => l.target)
-    .filter((t): t is number => t !== undefined && intentIds.has(t));
-  return [...new Set(covered)];
+function linksOf(results: Obj[], self?: number): FoundLink[] {
+  const links: FoundLink[] = [];
+  for (const l of results) {
+    if (l.error || !(l.action === 'created' || l.action === 'existing' || l.action === undefined)) continue;
+    if (l.relationship !== 'implements' && l.relationship !== 'blocks') continue;
+    if (!isRecords(l.source_table) || !isRecords(l.target_table)) continue;
+    const near = num(l.source_id) ?? self;
+    const far = num(l.target_id);
+    const [source, target] = l.source_id === undefined && l.direction === 'incoming' ? [far, near] : [near, far];
+    if (source !== undefined && target !== undefined && source !== target) links.push({ source, target, rel: l.relationship });
+  }
+  return links;
 }
 
-function markReconciled(key: string, covered: number[]): void {
-  if (covered.length === 0) return;
-  updateState(key, (st) => {
-    st.reconciled = [...new Set([...(st.reconciled ?? []), ...covered])];
-  });
+const CLOSED = new Set(['resolved', 'archived', 'inactive']);
+
+/**
+ * Whether a link settles the intent it points at, given what this session
+ * knows of the record it comes from. `implements` follows the server's rule
+ * for evidence (a spec never counts, planned work does not count yet), and is
+ * stricter for a `work` record still `active`: that is progress, so the rest
+ * is owed as an open task. `blocks` settles only while the task is open. A
+ * record this session has not seen gets the benefit of the doubt.
+ */
+function settles(rel: FoundLink['rel'], from: SeenRecord = {}): boolean {
+  const { kind, status } = from;
+  if (kind === 'spec' || kind === 'dream') return false;
+  if (rel === 'blocks') return kind !== 'arch' && !(status !== undefined && CLOSED.has(status));
+  if (status === undefined) return true;
+  if (kind === 'todo' || kind === 'issue') return status === 'resolved';
+  if (kind === 'arch') return status === 'resolved' || status === 'active';
+  if (kind === 'work') return status !== 'active';
+  return kind === undefined || status !== 'inactive';
+}
+
+/** Remember what a record is, so links from it can be judged now and after it changes. */
+function see(st: SessionState, id: number, record: SeenRecord): void {
+  const { [String(id)]: before, ...rest } = st.seen ?? {};
+  const known = Object.fromEntries(Object.entries(record).filter(([, v]) => v !== undefined));
+  st.seen = Object.fromEntries([...Object.entries(rest).slice(-199), [String(id), { ...before, ...known }]]);
+}
+
+/** Add links to tracked intents and work out afresh which intents are settled. */
+function settle(st: SessionState, key: string, links: FoundLink[]): void {
+  const intentIds = new Set(readIntents(key).map((i) => i.id));
+  const fresh = links.filter((l) => intentIds.has(l.target));
+  const same = (a: FoundLink, b: FoundLink): boolean => a.source === b.source && a.target === b.target && a.rel === b.rel;
+  const all = [...(st.intent_links ?? []).filter((l) => !fresh.some((f) => same(f, l))), ...fresh];
+  if (all.length === 0) return;
+  st.intent_links = all;
+  st.reconciled = [...new Set(all.filter((l) => settles(l.rel, st.seen?.[String(l.source)])).map((l) => l.target))];
 }
 
 const input = readStdin();
@@ -177,13 +219,13 @@ if (match) {
   const op = match[1];
   const key = sessionKey(input);
   const toolInput = input.tool_input ?? {};
-  const found: FoundRecord = { links: [] };
-  walk(input.tool_response, found);
+  const found = read(input.tool_response);
+  const project = asObj(found.data.project);
   const failed = found.ok === false;
 
   if (op === 'upsert_project' && !failed) {
-    const id = parseProjectId({ project: found.project });
-    const name = typeof found.project?.name === 'string' ? found.project.name : typeof toolInput.name === 'string' ? toolInput.name : undefined;
+    const id = parseProjectId({ project });
+    const name = str(project?.name) ?? str(toolInput.name);
     if (id !== undefined) {
       updateState(key, (st) => {
         st.project_id = id;
@@ -192,12 +234,7 @@ if (match) {
       });
     }
   } else if (op === 'subscribe_project' && !failed) {
-    const pid =
-      typeof found.subscription?.project_id === 'number'
-        ? found.subscription.project_id
-        : typeof toolInput.project_id === 'number'
-          ? toolInput.project_id
-          : undefined;
+    const pid = num(asObj(found.data.subscription)?.project_id) ?? num(toolInput.project_id);
     if (pid !== undefined) {
       updateState(key, (st) => {
         st.subscribed_project_id = pid;
@@ -207,35 +244,44 @@ if (match) {
     }
   } else if (op === 'poll_subscriptions' && !failed) {
     const own = readState(key).written_ids ?? [];
-    if (own.length > 0 && found.poll !== undefined) retireOwnIds(key, consumedOwnIds(found.poll, own));
+    if (own.length > 0 && Array.isArray(found.data.results)) retireOwnIds(key, consumedOwnIds(found.data, own));
   } else if (op === 'reconcile' && !failed) {
-    // Only links the server reports as applied count: each can fail on its own.
-    markReconciled(key, coveredIntents(key, found.links));
+    // Links and status updates each fail on their own; only applied ones
+    // count. A status is not evidence, but it can change what a link is worth:
+    // a gap closed without the work being linked leaves the intent owed.
+    updateState(key, (st) => {
+      for (const u of list(found.data.status_updates_applied)) {
+        const id = num(u.id);
+        if (id !== undefined && (u.action === 'updated' || u.action === 'unchanged')) see(st, id, { status: str(u.status) });
+      }
+      settle(st, key, linksOf(list(found.data.links_applied)));
+    });
   } else if (op === 'upsert_link' && !failed) {
     // The response carries the link, else trust the input on success. Only a
     // record-to-record link can cover an intent (a project id can collide
     // numerically).
-    const rel = toolInput.relationship;
-    const wellFormed = isRecords(toolInput.source_table) && isRecords(toolInput.target_table);
-    const fromInput =
-      typeof toolInput.target_id === 'number' && (rel === 'implements' || rel === 'blocks')
-        ? [{ source: typeof toolInput.source_id === 'number' ? toolInput.source_id : undefined, target: toolInput.target_id }]
-        : [];
-    if (wellFormed) markReconciled(key, coveredIntents(key, found.links.length > 0 ? found.links : fromInput));
+    const link = asObj(found.data.link) ?? toolInput;
+    if (isRecords(toolInput.source_table) && isRecords(toolInput.target_table)) {
+      updateState(key, (st) => settle(st, key, linksOf([link])));
+    }
   } else if (op === 'get_record' || op === 'remember' || op === 'upsert_record') {
     const via = op === 'get_record' ? 'consulted' : 'written';
     const id = found.id ?? (typeof toolInput.id === 'number' ? toolInput.id : undefined);
     // A read carries no kind in its input; only trust the response for consulted entries.
-    const kind = found.kind ?? (via === 'written' ? toolInput.kind : undefined);
+    const kind = found.kind ?? (via === 'written' ? str(toolInput.kind) : undefined);
     const title = found.title ?? (typeof toolInput.title === 'string' ? toolInput.title : `record ${id}`);
 
     if (id !== undefined && !failed && isIntentKind(kind)) {
       appendIntent(key, { id, kind, title, action: found.action, via });
     }
+    const status = found.status ?? (via === 'written' ? str(toolInput.status) : undefined);
+    if (via === 'consulted' && !failed && id !== undefined) {
+      updateState(key, (st) => {
+        see(st, id, { kind, status });
+        settle(st, key, []);
+      });
+    }
     if (via === 'written' && !failed) {
-      // Read after the write itself is registered, so a spec saved with an
-      // implemented_by link to its outcome is covered by that same call.
-      const covered = coveredIntents(key, found.links, id);
       updateState(key, (st) => {
         const useId = typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined;
         const started = useId ? st.write_started?.[useId] : undefined;
@@ -271,7 +317,10 @@ if (match) {
             st.outcomes = [...rest, { id, kind, title: String(title).slice(0, 160) }].slice(-20);
           }
         }
-        if (covered.length > 0) st.reconciled = [...new Set([...(st.reconciled ?? []), ...covered])];
+        if (id !== undefined) see(st, id, { kind, status });
+        // The write is registered as intent by now, so a spec saved with an
+        // implemented_by link to its outcome is covered by that same call.
+        settle(st, key, linksOf(list(found.data.links), id));
       });
     }
   }

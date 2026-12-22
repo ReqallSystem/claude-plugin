@@ -116,7 +116,9 @@ another one.
 The server compares the new record with those of the same project and kind:
 
 - **Same title and body as an existing record**: that record is returned with
-  `action: "deduplicated"`. Nothing was written; treat it as already saved.
+  `action: "deduplicated"`. Its text was not touched, but a `status` you sent
+  replaces the one it had, and your `links` are applied. Treat it as saved, and
+  do not send a repeat with a status you do not mean.
 - **A look-alike exists** (same title, or similar content): the call fails
   with code `duplicate_candidate`. **Nothing was saved and no links were
   applied.** The error lists the candidates (`id`, `title`, `status`,
