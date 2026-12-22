@@ -98,14 +98,16 @@ const isRecords = (table: unknown): boolean => table === undefined || table === 
  */
 function payloadOf(value: unknown): Obj | undefined {
   if (typeof value === 'string') {
-    const text = value.trim();
-    const json = /^[{[]/.test(text) ? text : text.slice(text.indexOf('\n') + 1).trim();
-    if (!/^[{[]/.test(json)) return undefined;
-    try {
-      return payloadOf(JSON.parse(json));
-    } catch {
-      return undefined;
+    // A summary may itself open with a bracket ("[spec] #1 ..."), so try the
+    // whole text first and then what follows its first line.
+    for (const json of [value, value.slice(value.indexOf('\n') + 1)]) {
+      try {
+        return payloadOf(JSON.parse(json));
+      } catch {
+        // not JSON from here
+      }
     }
+    return undefined;
   }
   if (Array.isArray(value)) {
     for (const v of value) {
@@ -168,7 +170,8 @@ const CLOSED = new Set(['resolved', 'archived', 'inactive']);
  * for evidence (a spec never counts, planned work does not count yet), and is
  * stricter for a `work` record still `active`: that is progress, so the rest
  * is owed as an open task. `blocks` settles only while the task is open. A
- * record this session has not seen gets the benefit of the doubt.
+ * record this session has neither written nor read with get_record gets the
+ * benefit of the doubt: persist may link a record from an earlier session.
  */
 function settles(rel: FoundLink['rel'], from: SeenRecord = {}): boolean {
   const { kind, status } = from;
@@ -185,7 +188,12 @@ function settles(rel: FoundLink['rel'], from: SeenRecord = {}): boolean {
 function see(st: SessionState, id: number, record: SeenRecord): void {
   const { [String(id)]: before, ...rest } = st.seen ?? {};
   const known = Object.fromEntries(Object.entries(record).filter(([, v]) => v !== undefined));
-  st.seen = Object.fromEntries([...Object.entries(rest).slice(-199), [String(id), { ...before, ...known }]]);
+  // A record an intent link comes from is never dropped: unknown would count
+  // for more than, say, work known to be in progress.
+  const linked = new Set((st.intent_links ?? []).map((l) => String(l.source)));
+  const others = Object.entries(rest);
+  const kept = [...others.filter(([k]) => linked.has(k)), ...others.filter(([k]) => !linked.has(k)).slice(-199)];
+  st.seen = Object.fromEntries([...kept, [String(id), { ...before, ...known }]]);
 }
 
 /** Add links to tracked intents and work out afresh which intents are settled. */

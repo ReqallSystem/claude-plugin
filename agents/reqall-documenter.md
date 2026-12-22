@@ -149,7 +149,8 @@ work to the machine project. Do not migrate or rename existing records.
    (call `reqall:get_record` first when the excerpt is not enough). If your
    item is a different one, resend the same call with `allow_duplicate: true`.
    `action: "deduplicated"` means the identical record already exists; treat
-   it as saved (a `status` you sent and your `links` were applied to it).
+   it as saved (a `status` you sent was applied; check its links as in
+   step 7).
 7. Check every inline link result: `created` / `existing` succeed; `error`
    means the record saved but the edge did not — repair it with
    `reqall:reconcile` (its `links` take `source_id`, `target_id` and

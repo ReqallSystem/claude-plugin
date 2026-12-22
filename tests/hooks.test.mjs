@@ -1798,6 +1798,31 @@ test('what a link settles follows the record it comes from, and is judged again 
   }
 });
 
+test('a link from unfinished work stays judged as such across Stop cycles and a long session', () => {
+  const env = W_ENV();
+  const rec = (id, kind, status, links) => ({ ...saved(id, kind, links), record: { id, kind, status, title: `${kind} ${id}` } });
+  track('k1', 'remember', {}, rec(501, 'spec', 'open'), env);
+  track('k1', 'remember', {}, rec(5, 'work', 'active', [inline(5, 501, 'implements')]), env);
+  assert.equal(stopOf('k1', env).decision, 'block');
+  const verify = () => runHook('stop', { session_id: 'k1', stop_hook_active: true }, env);
+  assert.match(verify().reason, /A work record still active is progress, not an outcome/);
+  assert.equal(verify(), null, 'the turn ends with the intent still owed');
+
+  // Many other records seen since: the linked one must not be forgotten.
+  const file = join(env.CLAUDE_PLUGIN_DATA, 'state-k1');
+  const st = JSON.parse(readFileSync(file, 'utf8'));
+  for (let id = 1000; id < 1250; id++) st.seen[id] = { kind: 'info', status: 'active' };
+  writeFileSync(file, JSON.stringify(st));
+  track('k1', 'get_record', { id: 2000 }, { record: { id: 2000, kind: 'info', status: 'active', title: 'x' } }, env);
+  assert.deepEqual(stateOf('k1', env).seen[5], { kind: 'work', status: 'active' });
+  assert.ok(Object.keys(stateOf('k1', env).seen).length <= 201);
+  assert.deepEqual(stateOf('k1', env).reconciled ?? [], []);
+
+  // Finishing the work later settles the intent without repeating the link.
+  track('k1', 'remember', { id: 5, status: 'resolved' }, rec(5, 'work', 'resolved'), env);
+  assert.equal(stopOf('k1', env), null);
+});
+
 test('results are read from the envelope only: a summary line is skipped and a record body is data', () => {
   const env = W_ENV();
   const send = (session, tool, tool_response) =>
@@ -1809,6 +1834,10 @@ test('results are read from the envelope only: a summary line is skipped and a r
   send('e1', 'reconcile', text('Links: 1 created.', audit([applied(502, 501, 'implements')])));
   assert.deepEqual(stateOf('e1', env).written_ids, [501, 502]);
   assert.deepEqual(stateOf('e1', env).reconciled, [501]);
+
+  // A read's summary opens with a bracket of its own.
+  send('e3', 'get_record', text('[arch] #601 ARCH: x (status: open)', { record: { id: 601, kind: 'arch', status: 'open', title: 'ARCH: x' } }));
+  assert.deepEqual(stateOf('e3', env).seen, { 601: { kind: 'arch', status: 'open' } });
 
   const body = JSON.stringify({ target_id: 501, relationship: 'implements', record: { id: 999, kind: 'spec' } });
   const work = saved(502, 'work');

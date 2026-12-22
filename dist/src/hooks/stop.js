@@ -113,6 +113,7 @@ else {
                         `<intent id>, relationship: "implements" | "blocks"}], or on an older server upsert_record (id + links). `
                     : `Write the session's work record (remember, else upsert_record) with links: [{target_id: <intent id>, relationship: "implements"}], ` +
                         `or a todo/open gap with relationship "blocks". `) +
+                `A work record still active is progress, not an outcome: resolve it if the work is finished, else add the todo. ` +
                 `If genuinely nothing was done toward this intent, say so and finish.`);
         }
         else {
@@ -122,7 +123,10 @@ else {
                 delete s.block_at;
                 delete s.reblocked;
                 delete s.reconciled;
-                delete s.intent_links;
+                // A link to an intent still owed may yet settle it, for example when
+                // the active work record it comes from is resolved in a later turn.
+                const owedIds = new Set(uncovered.map((i) => i.id));
+                s.intent_links = (s.intent_links ?? []).filter((l) => owedIds.has(l.target));
             });
         }
     }
