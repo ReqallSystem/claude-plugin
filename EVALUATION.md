@@ -145,6 +145,10 @@ Canonical location is `.mcp.json` at plugin root; `mcp-servers.json` works
 only because plugin.json references it explicitly. Renaming is cosmetic but
 removes a "why is this nonstandard?" speed bump for contributors.
 
+*Superseded 2026-12-22:* the server is now defined inline in `plugin.json`. A
+root `.mcp.json` is also loaded as a project config inside this repo, where
+`${user_config.*}` is not substituted, so it showed up as a broken server.
+
 ### 11. Skill polish
 - `skills/document/SKILL.md` is documented as agent-only — add
   `user-invocable: false` so it stops cluttering the `/` menu (keep

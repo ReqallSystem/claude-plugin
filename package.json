@@ -21,8 +21,7 @@
     "hooks/hooks.json",
     "skills",
     "agents",
-    ".claude-plugin",
-    ".mcp.json"
+    ".claude-plugin"
   ],
   "license": "MIT"
 }

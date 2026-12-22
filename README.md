@@ -247,7 +247,11 @@ namespace (`mcp__Reqall__*`) so pre-approval works on both surfaces.
 
 ### MCP Server
 
-Connects to the Reqall API at `${user_config.server_url}/mcp` (`.mcp.json`).
+Connects to the Reqall API at `${user_config.server_url}/mcp`. The server is
+defined inline under `mcpServers` in `.claude-plugin/plugin.json`. Do not move
+it to a `.mcp.json` at the repo root: Claude Code also loads that file as a
+project config when run inside this repo, where `${user_config.*}` is never
+filled in, and reports a second, broken `reqall` server.
 
 Headers come from a `headersHelper` script, `dist/src/auth-headers.js`,
 which Claude Code runs on every connection and again after a 401/403:
